@@ -32,5 +32,4 @@ spec:
             - { name: ELEVATOR_API, value: {{ .Values.apiUrl | quote }} }
           args:
             - "simulate"
-            - "--count"
-            - {{ .Values.count | quote }}
+

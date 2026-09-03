@@ -11,7 +11,8 @@ global:
     postgres: postgres:17
     pullPolicy: IfNotPresent
   imagePullSecret: ghcr-pull
-  nodeCidr: "172.20.0.0/16"
+  # kind docker network (`docker network inspect kind`); NodePort ingress is SNAT'd to the node IP.
+  nodeCidr: "172.18.0.0/16"
   kafka:
     storage: "2Gi"
     bootstrap: "kafka:9092"
@@ -57,5 +58,4 @@ bi:
 
 seed:
   enabled: true
-  count: 300
   apiUrl: "https://elevator-api:8080"

@@ -128,7 +128,7 @@ spec:
                 - "--class"
                 - "pl.feelcodes.elevator.bi.ElevatorStatsJob"
                 - "--conf"
-                - "spark.kubernetes.namespace=default"
+                - "spark.kubernetes.namespace={{ .Release.Namespace }}"
                 - "--conf"
                 - "spark.kubernetes.container.image={{ .Values.global.images.bi }}"
                 - "--conf"

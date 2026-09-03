@@ -5,3 +5,6 @@ terraform.tfstate
 terraform.tfstate.*
 *.tfvars
 !*.tfvars.example
+
+# kind-written kubeconfig (client cert/key) — never commit.
+elevator-config

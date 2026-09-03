@@ -155,16 +155,33 @@ missing ConfigMap makes the api fail to start. `ELEVATOR_ENGINE` (fast/slow) and
 |---|---|
 | **Terraform** (`terraform/`) | kind cluster, Calico CNI, api TLS secret, ghcr pull secret |
 | **Helm** (`charts/elevator/`) | every k8s object + `engine` / `bi.enabled` / `seed` toggles |
-| **Skaffold** | build images → load into kind → deploy chart → port-forward |
+| **Skaffold** | build images → load into kind → deploy chart |
 
 ```bash
 cd terraform && terraform init && terraform apply && cd ..   # provision once (writes the CA the console bundles)
-skaffold run                 # build + deploy   ·   skaffold dev = rebuild + port-forward :8080
+skaffold run                 # build + deploy   ·   skaffold dev = rebuild on change
 skaffold run -p bi           # Spark BI on   ·   -p full = api:2 + BI (needs a bigger node)
 ```
 
 `terraform apply` **before** Skaffold; tear down with `terraform destroy`, **never** `kind delete` (state drifts).
 Kafka and Postgres each get a PVC, so a restart keeps both the feed and the journal.
+
+Everything lands in the **`elevator` namespace** — never `default`. Terraform creates it (it runs
+first, and the `elevator-api-tls` and `ghcr-pull` secrets it writes must land there; secrets are
+namespaced, so a secret in `default` is invisible to the pods and the api will not start). The
+Helm release is pinned to it too, which makes `kubectl delete ns elevator` a complete teardown.
+
+The api is on `localhost:48080` and the console on `localhost:48081` whenever the cluster is up —
+Terraform's kind node publishes both NodePorts, so Skaffold defines no port-forwards (one on the
+same port could not bind, and Skaffold would quietly move it).
+
+On this machine `kind load` fails with `failed to detect containerd snapshotter` — the kind CLI is
+v0.23 and the node image ships containerd 2.2. Side-load past it, then deploy with the tags
+Skaffold printed:
+
+```bash
+docker save "$IMG" | docker exec -i elevator-control-plane ctr -n k8s.io images import --all-platforms -
+```
 
 **BI** — `elevator-bi` is a standalone Spark **CronJob** (`bi.schedule` `*/15`, Scala 2.12 — Spark has no
 Scala 3 build): each tick writes **one detailed Parquet fact table** (`elevator-facts.parquet`, grain-tagged

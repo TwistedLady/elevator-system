@@ -89,7 +89,8 @@ data "local_file" "keystore" {
 
 resource "kubernetes_secret" "api_tls" {
   metadata {
-    name = "elevator-api-tls"
+    name      = "elevator-api-tls"
+    namespace = kubernetes_namespace.system.metadata[0].name
   }
   binary_data = {
     "keystore.p12" = data.local_file.keystore.content_base64
