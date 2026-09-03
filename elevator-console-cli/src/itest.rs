@@ -189,9 +189,13 @@ pub fn run_itest(
     Ok(())
 }
 
+fn namespace() -> String {
+    std::env::var("ELEVATOR_NAMESPACE").unwrap_or_else(|_| "elevator".to_string())
+}
+
 fn kubectl_available() -> bool {
     Command::new("kubectl")
-        .args(["get", "deployment", "elevator-app"])
+        .args(["-n", &namespace(), "get", "deployment", "elevator-app"])
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false)
@@ -236,7 +240,13 @@ fn poll_done(
 
 fn kubectl_logs(dep: &str) -> String {
     let out = Command::new("kubectl")
-        .args(["logs", &format!("deployment/{dep}"), "--tail=12000"])
+        .args([
+            "-n",
+            &namespace(),
+            "logs",
+            &format!("deployment/{dep}"),
+            "--tail=12000",
+        ])
         .output();
     match out {
         Ok(o) => strip_ansi(&String::from_utf8_lossy(&o.stdout)),
@@ -254,6 +264,8 @@ fn strip_ansi(s: &str) -> String {
 fn current_mode() -> String {
     let out = Command::new("kubectl")
         .args([
+            "-n",
+            &namespace(),
             "get",
             "configmap",
             "elevator-config",
