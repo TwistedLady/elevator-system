@@ -9,6 +9,8 @@ use clap::{Parser, Subcommand};
 
 pub type BoxErr = Box<dyn std::error::Error + Send + Sync>;
 
+const CLI_PASSENGER: &str = "console-cli";
+
 #[derive(Parser)]
 #[command(
     name = "elevator-console-cli",
@@ -98,8 +100,9 @@ fn run_call(api: &str, elevator: &str, floor: i32) -> Result<(), BoxErr> {
     if let Ok(cfg) = api::get_config(&agent, api) {
         cfg.validate_call(elevator, floor)?;
     }
+    let token = api::get_token(&agent, api, CLI_PASSENGER)?;
     let id = format!("cli-{}", std::process::id());
-    api::post_call(&agent, api, elevator, floor, &id, None)?;
+    api::post_call(&agent, api, &token, elevator, floor, &id, None)?;
     println!("sent call: elevator={elevator} floor={floor}");
     Ok(())
 }
