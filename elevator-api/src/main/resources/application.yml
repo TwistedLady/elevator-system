@@ -17,6 +17,11 @@ spring:
     url: r2dbc:postgresql://${ELEVATOR_PG_HOST:localhost}:${ELEVATOR_PG_PORT:5432}/${ELEVATOR_PG_DATABASE:elevator}
     username: ${ELEVATOR_PG_USER:elevator}
     password: ${ELEVATOR_PG_PASSWORD:elevator}
+    pool:
+      initial-size: 1
+      max-size: ${ELEVATOR_PG_POOL_SIZE:10}
+      max-idle-time: 10m
+      max-acquire-time: 5s
   kafka:
     bootstrap-servers: localhost:9092
     producer:
@@ -38,6 +43,9 @@ elevator:
     audience: elevator
     token-ttl-seconds: 300
     client-secret: ${ELEVATOR_CLIENT_SECRET:dev-secret}
+    signing-key-file: ${ELEVATOR_JWT_SIGNING_KEY_FILE:}
+  simulate:
+    enabled: false
   pod-name: ${ELEVATOR_POD_NAME:}
 management:
   health:

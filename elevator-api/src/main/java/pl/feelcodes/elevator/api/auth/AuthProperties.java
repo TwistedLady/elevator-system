@@ -13,6 +13,8 @@ public class AuthProperties {
 
     private String clientSecret = "";
 
+    private String signingKeyFile = "";
+
     public String getIssuer() {
         return issuer;
     }
@@ -43,5 +45,13 @@ public class AuthProperties {
 
     public void setClientSecret(String clientSecret) {
         this.clientSecret = clientSecret;
+    }
+
+    public String getSigningKeyFile() {
+        return signingKeyFile;
+    }
+
+    public void setSigningKeyFile(String signingKeyFile) {
+        this.signingKeyFile = signingKeyFile;
     }
 }

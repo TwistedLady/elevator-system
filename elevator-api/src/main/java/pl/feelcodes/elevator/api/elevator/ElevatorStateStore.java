@@ -2,6 +2,7 @@ package pl.feelcodes.elevator.api.elevator;
 
 import org.springframework.stereotype.Component;
 import pl.feelcodes.elevator.common.dto.ElevatorStateDto;
+import reactor.core.publisher.BufferOverflowStrategy;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
 
@@ -13,13 +14,15 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 class ElevatorStateStore {
 
+    private static final int CLIENT_BUFFER = 256;
+
     private final Map<String, ElevatorStateDto> latestByElevator = new ConcurrentHashMap<>();
 
-    // Fan-out of every state change to live SSE subscribers. Multicast + autoCancel=false so the
-    // sink survives clients coming and going; the buffer absorbs brief bursts (a fast engine emits
-    // many moves per second). Emissions come from the single Kafka consumer thread, so serialized.
+    // Fan-out of every state change to live SSE subscribers. Each client gets its own
+    // bounded buffer in changes(), so a stalled one drops its own oldest events and never holds back
+    // the others. Emissions come from the single Kafka consumer thread, so serialized.
     private final Sinks.Many<ElevatorStateDto> changes =
-            Sinks.many().multicast().onBackpressureBuffer(256, false);
+            Sinks.many().multicast().directBestEffort();
 
     public void put(String elevatorName, ElevatorStateDto state) {
         if (elevatorName != null && state != null) {
@@ -38,6 +41,6 @@ class ElevatorStateStore {
 
     /** Live stream of state changes, pushed the moment each move arrives. */
     public Flux<ElevatorStateDto> changes() {
-        return changes.asFlux();
+        return changes.asFlux().onBackpressureBuffer(CLIENT_BUFFER, BufferOverflowStrategy.DROP_OLDEST);
     }
 }
