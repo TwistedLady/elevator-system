@@ -72,7 +72,7 @@ object FactTable {
       col("created_seq_nr").as("sb_seq_nr"))
 
     val callRows = callStatus
-      .join(calls.select(col("call_id"), col("passenger_id")), Seq("call_id"), "left")
+      .join(calls.select(col("call_id"), col("passenger_id")).dropDuplicates("call_id"), Seq("call_id"), "left")
       .join(servedBy, Seq("call_id"), "left")
       .join(orderWindow, col("sb_order_id") === col("ow_order_id") && col("sb_seq_nr") === col("ow_seq_nr"), "left")
       .select(

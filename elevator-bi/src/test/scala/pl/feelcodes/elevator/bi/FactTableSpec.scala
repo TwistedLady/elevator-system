@@ -109,6 +109,17 @@ class FactTableSpec extends AnyFunSuite with BeforeAndAfterAll {
     assert(c2.isNullAt(c2.fieldIndex("passenger_id")))       // anonymous
   }
 
+  test("a call delivered twice by Kafka is still one CALL row") {
+    val rows = build(
+      mileage("e1" -> 0L),
+      orderHistory(),
+      orderCalls(),
+      callStatus(("c1", "e1", 3, "o1", "DONE", ts("2026-07-10 10:00:00"), ts("2026-07-10 10:00:02"))),
+      calls("c1" -> "alice", "c1" -> "alice"))
+
+    assert(rows.count(_.getAs[String]("grain") == "CALL") === 1)
+  }
+
   private val none = null.asInstanceOf[Timestamp]
 
   test("the same floor served three times gives three ORDER rows for one recycled order id") {
