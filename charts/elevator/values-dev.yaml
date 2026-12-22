@@ -4,9 +4,16 @@ api:
   replicas: 1
   serviceType: NodePort
   nodePort: 30080
+  auth:
+    clientSecret: "dev-secret"
+  simulate:
+    enabled: true
 
 app:
   replicas: 2
 
 bi:
   enabled: false
+
+seed:
+  enabled: true

@@ -1,6 +1,9 @@
 # The ONE place app params live. Both elevator-app and elevator-api mount this ConfigMap as env
 # (envFrom) and as files under /etc/elevator-config for LIVE, restart-free reconfiguration.
 # Do NOT use subPath on the mounts, or the kubelet stops syncing edits into the files.
+{{- if and .Values.seed.enabled (not .Values.api.simulate.enabled) }}
+{{- fail "seed.enabled needs api.simulate.enabled=true: the seed job calls POST /api/simulate" }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -13,6 +16,7 @@ data:
   ELEVATOR_ELEVATORS: {{ .Values.config.elevators | quote }}
   ELEVATOR_ENGINE: {{ .Values.config.engine | quote }}
   ELEVATOR_BI_ENABLED: {{ .Values.bi.enabled | quote }}
+  ELEVATOR_SIMULATE_ENABLED: {{ .Values.api.simulate.enabled | quote }}
 
   ELEVATOR_PG_HOST: {{ .Values.global.postgres.host | quote }}
   ELEVATOR_PG_DATABASE: {{ .Values.global.postgres.database | quote }}

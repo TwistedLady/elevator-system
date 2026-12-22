@@ -80,6 +80,8 @@ services:
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       ELEVATOR_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       ELEVATOR_PG_HOST: postgres
+      ELEVATOR_CLIENT_SECRET: ${ELEVATOR_CLIENT_SECRET:-dev-secret}
+      ELEVATOR_SIMULATE_ENABLED: "true"
       ELEVATOR_BI_ENABLED: "false"   # no Spark/parquet in the demo — keep /actuator/health UP
 
   seed:
