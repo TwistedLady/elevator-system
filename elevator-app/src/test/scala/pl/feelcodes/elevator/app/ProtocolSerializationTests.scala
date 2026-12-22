@@ -27,6 +27,7 @@ final class ProtocolSerializationTests extends AnyFunSuite, BeforeAndAfterAll:
       |    "pl.feelcodes.elevator.common.protocol.CoordinatorProtocol$Command" = jackson-cbor
       |    "pl.feelcodes.elevator.common.protocol.DoormanProtocol$Command"     = jackson-cbor
       |    "pl.feelcodes.elevator.common.protocol.PassengerProtocol$Command"   = jackson-cbor
+      |    "pl.feelcodes.elevator.app.actors.Coordinator$Accepted"             = jackson-cbor
       |    "pl.feelcodes.elevator.app.actors.SuspendManager$Command"           = jackson-cbor
       |    "pl.feelcodes.elevator.app.actors.SuspendManager$Decision"          = jackson-cbor
       |  }
@@ -73,6 +74,11 @@ final class ProtocolSerializationTests extends AnyFunSuite, BeforeAndAfterAll:
   test("Coordinator.Handle round-trips (original Kafka calls)"):
     val msg = Handle(List(Call("c1", Floor(3))))
     assert(roundTrip(msg) == msg)
+
+  test("Coordinator.Accept and its reply round-trip"):
+    val msg = Coordinator.Accept(List(Call("c1", Floor(3), Some("alice"))), testKit.createTestProbe[Coordinator.Accepted]().ref)
+    assert(roundTrip(msg) == msg)
+    assert(roundTrip(Coordinator.Accepted(1)) == Coordinator.Accepted(1))
 
   test("Coordinator.AssignOrder round-trips"):
     assert(roundTrip(AssignOrder("c1", "o-1")) == AssignOrder("c1", "o-1"))

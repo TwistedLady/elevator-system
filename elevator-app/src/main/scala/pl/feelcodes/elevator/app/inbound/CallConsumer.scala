@@ -3,24 +3,22 @@ package pl.feelcodes.elevator.app.inbound
 import com.typesafe.config.Config
 import org.apache.kafka.clients.consumer.ConsumerConfig
 import org.apache.kafka.common.serialization.{ByteArrayDeserializer, StringDeserializer}
-import org.apache.pekko.Done
-import org.apache.pekko.actor.CoordinatedShutdown
 import org.apache.pekko.actor.typed.ActorSystem
 import org.apache.pekko.cluster.sharding.typed.scaladsl.EntityRef
-import org.apache.pekko.kafka.ConsumerMessage.{CommittableMessage, CommittableOffset}
+import org.apache.pekko.kafka.ConsumerMessage.CommittableMessage
 import org.apache.pekko.kafka.scaladsl.{Committer, Consumer}
 import org.apache.pekko.kafka.{CommitterSettings, ConsumerSettings, Subscriptions}
-import org.apache.pekko.stream.KillSwitches
-import org.apache.pekko.stream.scaladsl.{Flow, Keep}
+import org.apache.pekko.stream.scaladsl.Flow
+import org.apache.pekko.util.Timeout
 import pl.feelcodes.elevator.app.actors.Coordinator
 import pl.feelcodes.elevator.common.core.domain.{Call, Floor}
 import pl.feelcodes.elevator.common.dto.CallDto
-import pl.feelcodes.elevator.common.protocol.CoordinatorProtocol.Handle
 import pl.feelcodes.elevator.common.serializable.Json
 
-import scala.concurrent.duration.FiniteDuration
+import scala.concurrent.duration.*
 import scala.concurrent.{ExecutionContext, Future}
 import scala.jdk.DurationConverters.*
+import scala.util.Try
 
 /** Reads calls from Kafka in batches, dedups by call id, and hands each elevator its calls.
   * Drains in-flight calls on shutdown; uncommitted ones redeliver (at-least-once + dedup). */
@@ -48,46 +46,48 @@ object CallConsumer {
 
     val committerSettings = CommitterSettings(system)
 
-    val toCoordinator: Flow[CommittableMessage[String, Array[Byte]], CommittableOffset, ?] =
+    given Timeout = 10.seconds
+
+    def accept(elevatorName: String, calls: List[Call]): Future[Coordinator.Accepted] =
+      coordinatorProvider(elevatorName).ask(Coordinator.Accept(calls, _))
+
+    val process =
       Flow[CommittableMessage[String, Array[Byte]]]
         .groupedWithin(cfg.batchMaxSize, cfg.batchInterval)
         .mapAsync(1) { msgs =>
-          val decoded = msgs.map(msg => Json.decode(msg.record.value(), classOf[CallDto]))
-
-          Future
-            .traverse(decoded)(dto => dedup.alreadyProcessed(dto.id).map(seen => (dto, seen)))
-            .flatMap { checked =>
-              val fresh = checked.collect { case (dto, false) => dto }.distinctBy(_.id)
-
-              fresh.groupBy(_.elevatorName).foreach { case (elevatorName, dtos) =>
-                coordinatorProvider(elevatorName) ! Handle(dtos.map(d => Call(d.id, Floor(d.floor), Option(d.passengerId))).toList)
-              }
-
-              Future
-                .traverse(fresh)(dto => dedup.markProcessed(dto.id))
-                .map(_ => msgs.map(_.committableOffset))
-            }
+          val calls = msgs.flatMap { msg =>
+            decode(msg.record.value()).fold(
+              ex => { system.log.warn(s"Skipping unreadable call at ${msg.record.topic}-${msg.record.partition}@${msg.record.offset}", ex); None },
+              Some(_))
+          }
+          ingest(calls, dedup.alreadyProcessed, accept, dedup.markProcessed).map(_ => msgs.map(_.committableOffset))
         }
         .mapConcat(identity)
+        .via(Committer.flow(committerSettings))
 
-    val (killSwitch, done) =
-      Consumer
-        .committableSource(consumerSettings, Subscriptions.topics(cfg.callTopic))
-        .viaMat(KillSwitches.single)(Keep.right)
-        .via(toCoordinator)
-        .toMat(Committer.sink(committerSettings))(Keep.both)
-        .run()
-
-    done.failed.foreach(ex => system.log.error("Kafka stream failed", ex))
-
-    CoordinatedShutdown(system).addTask(
-      CoordinatedShutdown.PhaseServiceUnbind,
-      "stop-call-consumer"
-    ) { () =>
-      killSwitch.shutdown()
-      done.map(_ => Done).recover { case _ => Done }
-    }
+    RestartingConsumer.run(
+      system,
+      "call-consumer",
+      () => Consumer.committableSource(consumerSettings, Subscriptions.topics(cfg.callTopic)),
+      process)
   }
+
+  def decode(value: Array[Byte]): Try[(String, Call)] = Try {
+    val dto = Json.decode(value, classOf[CallDto])
+    require(dto.id != null && dto.elevatorName != null, "call without id or elevatorName")
+    dto.elevatorName -> Call(dto.id, Floor(dto.floor), Option(dto.passengerId))
+  }
+
+  def ingest(calls: Seq[(String, Call)],
+             alreadyProcessed: Set[String] => Future[Set[String]],
+             accept: (String, List[Call]) => Future[Any],
+             markProcessed: Set[String] => Future[Unit])(using ExecutionContext): Future[Unit] =
+    for
+      seen  <- alreadyProcessed(calls.map(_._2.id).toSet)
+      fresh  = calls.filterNot((_, call) => seen(call.id)).distinctBy(_._2.id)
+      _     <- Future.traverse(fresh.groupMap(_._1)(_._2).toList)((elevatorName, batch) => accept(elevatorName, batch.toList))
+      _     <- markProcessed(fresh.map(_._2.id).toSet)
+    yield ()
 
   private def readConsumerConf(root: Config): ConsumerConf = {
     val cfg = root.getConfig("elevator.kafka")

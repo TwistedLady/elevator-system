@@ -1,0 +1,52 @@
+package pl.feelcodes.elevator.app.inbound
+
+import org.scalatest.funsuite.AsyncFunSuite
+import pl.feelcodes.elevator.common.core.domain.{Call, Floor}
+import pl.feelcodes.elevator.common.dto.CallDto
+import pl.feelcodes.elevator.common.serializable.Json
+
+import java.util.concurrent.ConcurrentLinkedQueue
+import scala.concurrent.{Future, Promise}
+import scala.jdk.CollectionConverters.*
+
+final class CallConsumerTests extends AsyncFunSuite:
+
+  private def call(id: String, floor: Int = 3) = Call(id, Floor(floor))
+
+  test("decode | a call record becomes its elevator and Call"):
+    val bytes = Json.encode(CallDto("c1", "e1", 4, "alice")).getBytes("UTF-8")
+    assert(CallConsumer.decode(bytes).get == ("e1", Call("c1", Floor(4), Some("alice"))))
+
+  test("decode | garbage and records without an id or elevator are failures, not exceptions"):
+    assert(CallConsumer.decode("not json".getBytes("UTF-8")).isFailure)
+    assert(CallConsumer.decode("""{"id":"c1","floor":3}""".getBytes("UTF-8")).isFailure)
+    assert(CallConsumer.decode("""{"elevatorName":"e1","floor":3}""".getBytes("UTF-8")).isFailure)
+
+  test("ingest | ids are marked only after the Coordinator accepted them"):
+    val accepted = Promise[Unit]()
+    val marked = ConcurrentLinkedQueue[String]()
+    val result = CallConsumer.ingest(
+      Seq("e1" -> call("c1")),
+      _ => Future.successful(Set.empty),
+      (_, _) => accepted.future,
+      ids => { marked.addAll(ids.asJava); Future.unit })
+    assert(marked.isEmpty && !result.isCompleted)
+    accepted.success(())
+    result.map(_ => assert(marked.asScala.toSet == Set("c1")))
+
+  test("ingest | a refused batch fails and leaves every id unmarked, so Kafka redelivers it"):
+    val marked = ConcurrentLinkedQueue[String]()
+    recoverToSucceededIf[IllegalStateException](CallConsumer.ingest(
+      Seq("e1" -> call("c1")),
+      _ => Future.successful(Set.empty),
+      (_, _) => Future.failed(IllegalStateException("ask timed out")),
+      ids => { marked.addAll(ids.asJava); Future.unit })).map(_ => assert(marked.isEmpty))
+
+  test("ingest | known and repeated ids are dropped and the rest grouped per elevator"):
+    val sent = ConcurrentLinkedQueue[(String, List[Call])]()
+    CallConsumer.ingest(
+      Seq("e1" -> call("c1"), "e1" -> call("c2"), "e2" -> call("c3"), "e1" -> call("c2"), "e1" -> call("c4")),
+      _ => Future.successful(Set("c1")),
+      (name, calls) => { sent.add(name -> calls); Future.unit },
+      _ => Future.unit).map(_ =>
+        assert(sent.asScala.toMap == Map("e1" -> List(call("c2"), call("c4")), "e2" -> List(call("c3")))))
