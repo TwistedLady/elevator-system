@@ -164,8 +164,6 @@ jobs:
           version: v3.16.3
 
       - name: Deploy with Helm (pin images to this commit)
-        # api stays at 1 replica: the JWT signing key is generated in-process, so two replicas
-        # reject each other's tokens. Drop the override once the key is mounted as a Secret.
         run: |
           helm upgrade --install elevator charts/elevator \
             --namespace "${NS}" --create-namespace \
@@ -176,6 +174,7 @@ jobs:
             --set global.images.bi="ghcr.io/${OWNER}/elevator-bi:${TAG}" \
             --set bi.enabled=false \
             --set seed.enabled=false \
+            --set api.simulate.enabled=true \
             --set api.replicas=1 \
             --wait --timeout 10m
 
