@@ -1,6 +1,9 @@
 package pl.feelcodes.elevator.api.config;
 
+import io.r2dbc.pool.ConnectionPool;
+import io.r2dbc.pool.ConnectionPoolConfiguration;
 import io.r2dbc.spi.ConnectionFactory;
+import java.time.Duration;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.r2dbc.ConnectionFactoryBuilder;
@@ -23,13 +26,24 @@ import org.springframework.data.r2dbc.repository.config.EnableR2dbcRepositories;
         entityOperationsRef = "mainR2dbcEntityOperations")
 class MainR2dbcConfig {
 
-    @Bean
+    @Bean(destroyMethod = "dispose")
     @Primary
-    ConnectionFactory mainConnectionFactory(
+    ConnectionPool mainConnectionFactory(
             @Value("${spring.r2dbc.url}") String url,
             @Value("${spring.r2dbc.username}") String username,
-            @Value("${spring.r2dbc.password}") String password) {
-        return ConnectionFactoryBuilder.withUrl(url).username(username).password(password).build();
+            @Value("${spring.r2dbc.password}") String password,
+            @Value("${spring.r2dbc.pool.initial-size}") int initialSize,
+            @Value("${spring.r2dbc.pool.max-size}") int maxSize,
+            @Value("${spring.r2dbc.pool.max-idle-time}") Duration maxIdleTime,
+            @Value("${spring.r2dbc.pool.max-acquire-time}") Duration maxAcquireTime) {
+        ConnectionFactory driver =
+                ConnectionFactoryBuilder.withUrl(url).username(username).password(password).build();
+        return new ConnectionPool(ConnectionPoolConfiguration.builder(driver)
+                .initialSize(initialSize)
+                .maxSize(maxSize)
+                .maxIdleTime(maxIdleTime)
+                .maxAcquireTime(maxAcquireTime)
+                .build());
     }
 
     @Bean
