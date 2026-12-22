@@ -30,7 +30,8 @@ object Controller:
             suspendManager: ActorRef[SuspendManager.Command],
             doormanProvider: String => EntityRef[Doorman.Command],
             publish: ElevatorStateDto => Unit,
-            doorDeadline: FiniteDuration = 10.seconds): Behavior[Command] =
+            doorDeadline: FiniteDuration = 10.seconds,
+            moveDeadline: FiniteDuration = 15.seconds): Behavior[Command] =
     Behaviors.setup { context =>
       Behaviors.withTimers { timers =>
 
@@ -70,6 +71,7 @@ object Controller:
                 .thenRun(s => context.self ! ChooseNext(s.orders))
 
             case MarkExecuted(newState) =>
+              timers.cancel("move-deadline")
               val served = state.orders.filter(_.floor == newState.floor)
               Effect.persist(ControllerLogic.arrival(newState, served.nonEmpty)).thenRun { s =>
                 publish(ElevatorStateDto(s.elevatorName,
@@ -101,9 +103,15 @@ object Controller:
               if allowed then
                 ControllerLogic.nextCommand(state, state.orders) match
                   case Some(command) =>
-                    Effect.none.thenRun(s => operatorProvider(s.elevatorName) ! Operator.Move(s.elevatorName, s.elevatorState, command))
+                    Effect.none.thenRun { s =>
+                      timers.startSingleTimer("move-deadline", MoveDeadline, moveDeadline)
+                      operatorProvider(s.elevatorName) ! Operator.Move(s.elevatorName, s.elevatorState, command)
+                    }
                   case None => Effect.persist(WaitingSet(false))
               else Effect.persist(WaitingSet(false)).thenRun(s => publishState(s, suspended = false))
+
+            case MoveDeadline =>
+              Effect.none.thenRun(s => if s.waiting then requestMove(s))
 
             case MoveRetry =>
               timers.cancel("suspend-reveal")

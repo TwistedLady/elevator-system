@@ -10,6 +10,7 @@ object ControllerProtocol:
   final case class MarkExecuted(state: ElevatorState) extends Command
   final case class DoorClosed(floor: Floor) extends Command
   case object DoorDeadline extends Command
+  case object MoveDeadline extends Command
   final case class MoveDecision(allowed: Boolean) extends Command
   case object MoveRetry extends Command
   case object RevealSuspended extends Command

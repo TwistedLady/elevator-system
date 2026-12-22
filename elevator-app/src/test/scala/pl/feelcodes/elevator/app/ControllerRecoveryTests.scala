@@ -46,7 +46,8 @@ final class ControllerRecoveryTests
   private def newTestKit(
       suspend: ActorRef[SuspendManager.Command] = spawn(SuspendManager()),
       publish: ElevatorStateDto => Unit = _ => (),
-      doorDeadline: FiniteDuration = 10.seconds) =
+      doorDeadline: FiniteDuration = 10.seconds,
+      moveDeadline: FiniteDuration = 15.seconds) =
     val operatorProbe = createTestProbe[Operator.Command]()
     val managerProbe = createTestProbe[Manager.Command]()
     val doormanProbe = createTestProbe[Doorman.Command]()
@@ -58,7 +59,7 @@ final class ControllerRecoveryTests
       (name: String) => TestEntityRef(Doorman.TypeKey, name, doormanProbe.ref)
     val kit = EventSourcedBehaviorTestKit[Controller.Command, Controller.Event, Controller.State](
       system,
-      Controller("lift-a", operatorProvider, managerProvider, suspend, doormanProvider, publish, doorDeadline)
+      Controller("lift-a", operatorProvider, managerProvider, suspend, doormanProvider, publish, doorDeadline, moveDeadline)
     )
     (kit, operatorProbe, managerProbe, doormanProbe)
 
@@ -189,6 +190,26 @@ final class ControllerRecoveryTests
 
       esTestKit.runCommand(Controller.DoorClosed(Floor(2))).events shouldBe empty
       esTestKit.getState().waiting shouldBe true
+    }
+
+    "send the move again when the Operator never answers" in {
+      val (esTestKit, operatorProbe, _, _) = newTestKit(moveDeadline = 200.millis)
+
+      esTestKit.runCommand(Controller.Process(Set(orderAt("o-11", 5))))
+      val lost = operatorProbe.expectMessageType[Operator.Move]
+
+      operatorProbe.expectMessage(lost)
+    }
+
+    "not repeat a move the Operator already answered" in {
+      val (esTestKit, operatorProbe, _, doormanProbe) = newTestKit(moveDeadline = 200.millis)
+
+      esTestKit.runCommand(Controller.Process(Set(orderAt("o-12", 3), orderAt("o-13", 7))))
+      operatorProbe.expectMessageType[Operator.Move]
+      esTestKit.runCommand(Controller.MarkExecuted(ElevatorState(Direction.Up, Motion.Moving, Floor(3))))
+      doormanProbe.expectMessageType[Doorman.Serve]
+
+      operatorProbe.expectNoMessage(500.millis)
     }
 
     "release the waiting flag on MoveRetry so a failed ask does not strand the car" in {

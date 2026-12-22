@@ -3,6 +3,7 @@ package pl.feelcodes.elevator.app
 import com.typesafe.config.{ConfigFactory, ConfigValueFactory}
 import org.apache.pekko.actor.typed.{ActorSystem, DispatcherSelector}
 import org.apache.pekko.actor.typed.scaladsl.Behaviors
+import org.apache.pekko.cluster.sharding.typed.ClusterShardingSettings
 import org.apache.pekko.cluster.sharding.typed.scaladsl.{ClusterSharding, Entity}
 import org.apache.pekko.cluster.typed.{ClusterSingleton, SingletonActor}
 import org.apache.pekko.management.cluster.bootstrap.ClusterBootstrap
@@ -50,6 +51,10 @@ object ElevatorApp extends App {
         val suspendManager = ClusterSingleton(ctx.system)
           .init(SingletonActor(SuspendManager(), "SuspendManager"))
 
+        val rememberEntities = ClusterShardingSettings(ctx.system)
+          .withRememberEntities(true)
+          .withRememberEntitiesStoreMode(ClusterShardingSettings.RememberEntitiesStoreModeEventSourced)
+
         val engineMode = new EngineMode(ctx.system.settings.config.getString("elevator.engine"))
         val enginePath = Path.of(ctx.system.settings.config.getString("elevator.engine-file"))
         ctx.system.scheduler.scheduleWithFixedDelay(0.seconds, 5.seconds) { () =>
@@ -77,7 +82,7 @@ object ElevatorApp extends App {
         })
         sharding.init(Entity(Controller.TypeKey) { e =>
           Controller(e.entityId, operatorProvider, managerProvider, suspendManager, doormanProvider, publishers.elevator.publish, doorDwell + 5.seconds)
-        })
+        }.withSettings(rememberEntities))
         sharding.init(Entity(Manager.TypeKey) { e =>
           Manager(e.entityId, coordinatorProvider, controllerProvider, passengerManagerProvider, publishers.order.publish)
         })
