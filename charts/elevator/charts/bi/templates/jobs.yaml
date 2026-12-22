@@ -91,6 +91,8 @@ spec:
           serviceAccountName: elevator-bi-spark
           restartPolicy: Never
           terminationGracePeriodSeconds: 30
+          imagePullSecrets:
+            - name: {{ .Values.global.imagePullSecret }}
           initContainers:
             - name: init-dirs
               image: {{ .Values.global.images.bi }}
@@ -133,6 +135,8 @@ spec:
                 - "spark.kubernetes.container.image={{ .Values.global.images.bi }}"
                 - "--conf"
                 - "spark.kubernetes.container.image.pullPolicy={{ .Values.global.images.pullPolicy }}"
+                - "--conf"
+                - "spark.kubernetes.container.image.pullSecrets={{ .Values.global.imagePullSecret }}"
                 - "--conf"
                 - "spark.kubernetes.authenticate.driver.serviceAccountName=elevator-bi-spark"
                 - "--conf"
