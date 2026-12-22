@@ -1,5 +1,8 @@
 # PROD profile: lean levels, one-line JSON to console + a rolling logs/api.json file.
 # Uses Spring Boot 3.4 native structured logging (no extra dependency).
+elevator:
+  auth:
+    client-secret: ${ELEVATOR_CLIENT_SECRET:}
 logging:
   level:
     pl.feelcodes.elevator: INFO

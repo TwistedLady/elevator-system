@@ -43,6 +43,7 @@ elevator:
     audience: elevator
     token-ttl-seconds: 300
     client-secret: ${ELEVATOR_CLIENT_SECRET:dev-secret}
+    signing-key-file: ${ELEVATOR_JWT_SIGNING_KEY_FILE:}
   pod-name: ${ELEVATOR_POD_NAME:}
 management:
   health:
