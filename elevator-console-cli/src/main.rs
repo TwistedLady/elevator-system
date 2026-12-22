@@ -5,9 +5,15 @@ mod itest;
 mod monitor;
 mod version;
 
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hasher};
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use clap::{Parser, Subcommand};
 
 pub type BoxErr = Box<dyn std::error::Error + Send + Sync>;
+
+const CLI_PASSENGER: &str = "console-cli";
 
 #[derive(Parser)]
 #[command(
@@ -98,10 +104,23 @@ fn run_call(api: &str, elevator: &str, floor: i32) -> Result<(), BoxErr> {
     if let Ok(cfg) = api::get_config(&agent, api) {
         cfg.validate_call(elevator, floor)?;
     }
-    let id = format!("cli-{}", std::process::id());
-    api::post_call(&agent, api, elevator, floor, &id, None)?;
+    let token = api::get_token(&agent, api, CLI_PASSENGER)?;
+    let id = new_call_id();
+    api::post_call(&agent, api, &token, elevator, floor, &id, None)?;
     println!("sent call: elevator={elevator} floor={floor}");
     Ok(())
+}
+
+fn new_call_id() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    call_id(nanos, RandomState::new().build_hasher().finish())
+}
+
+fn call_id(nanos: u128, nonce: u64) -> String {
+    format!("cli-{nanos:x}-{nonce:016x}")
 }
 
 fn run_simulate(api: &str) -> Result<(), BoxErr> {
@@ -129,6 +148,19 @@ mod tests {
 
     fn v(names: &[&str]) -> Vec<String> {
         names.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn call_id_depends_on_both_time_and_nonce() {
+        assert_eq!(call_id(255, 1), "cli-ff-0000000000000001");
+        assert_ne!(call_id(255, 1), call_id(256, 1));
+        assert_ne!(call_id(255, 1), call_id(255, 2));
+    }
+
+    #[test]
+    fn new_call_ids_do_not_repeat() {
+        let ids: std::collections::BTreeSet<String> = (0..1000).map(|_| new_call_id()).collect();
+        assert_eq!(ids.len(), 1000);
     }
 
     #[test]

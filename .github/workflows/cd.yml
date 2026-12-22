@@ -172,6 +172,8 @@ jobs:
             --set global.images.app="ghcr.io/${OWNER}/elevator-app:${TAG}" \
             --set global.images.api="ghcr.io/${OWNER}/elevator-api:${TAG}" \
             --set global.images.consoleWeb="ghcr.io/${OWNER}/elevator-console-web:${TAG}" \
+            --set global.images.consoleCli="ghcr.io/${OWNER}/elevator-console-cli:${TAG}" \
+            --set global.images.bi="ghcr.io/${OWNER}/elevator-bi:${TAG}" \
             --set bi.enabled=false \
             --set seed.enabled=false \
             --set api.replicas=1 \

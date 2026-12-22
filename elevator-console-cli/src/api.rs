@@ -71,6 +71,54 @@ fn ca_pem() -> Vec<u8> {
     }
 }
 
+const DEV_CLIENT_SECRET: &str = "dev-secret";
+
+fn client_secret(configured: Option<String>) -> String {
+    configured
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| DEV_CLIENT_SECRET.to_string())
+}
+
+#[derive(Serialize)]
+struct TokenRequest<'a> {
+    subject: &'a str,
+}
+
+#[derive(Deserialize)]
+struct TokenResponse {
+    token: String,
+}
+
+fn parse_token(body: &str) -> Result<String, BoxErr> {
+    serde_json::from_str::<TokenResponse>(body)
+        .ok()
+        .map(|r| r.token)
+        .filter(|t| !t.trim().is_empty())
+        .ok_or_else(|| "POST /api/token → response carries no token".into())
+}
+
+fn token_error(code: u16) -> String {
+    match code {
+        401 => "POST /api/token → HTTP 401 (check ELEVATOR_CLIENT_SECRET)".into(),
+        _ => format!("POST /api/token → HTTP {code}"),
+    }
+}
+
+pub fn get_token(agent: &ureq::Agent, api_base: &str, subject: &str) -> Result<String, BoxErr> {
+    let url = format!("{api_base}/api/token");
+    let secret = client_secret(std::env::var("ELEVATOR_CLIENT_SECRET").ok());
+    let body = serde_json::to_string(&TokenRequest { subject })?;
+    let req = agent
+        .post(&url)
+        .set("Content-Type", "application/json")
+        .set("X-Client-Secret", &secret);
+    match req.send_string(&body) {
+        Ok(resp) => parse_token(&resp.into_string()?),
+        Err(ureq::Error::Status(code, _)) => Err(token_error(code).into()),
+        Err(e) => Err(e.into()),
+    }
+}
+
 #[derive(Serialize)]
 struct CallPayload<'a> {
     id: &'a str,
@@ -108,6 +156,7 @@ pub fn get_version(agent: &ureq::Agent, api_base: &str) -> Result<String, BoxErr
 pub fn post_call(
     agent: &ureq::Agent,
     api_base: &str,
+    token: &str,
     elevator: &str,
     floor: i32,
     id: &str,
@@ -120,7 +169,10 @@ pub fn post_call(
         floor,
         passenger_id: passenger,
     })?;
-    let req = agent.post(&url).set("Content-Type", "application/json");
+    let req = agent
+        .post(&url)
+        .set("Content-Type", "application/json")
+        .set("Authorization", &format!("Bearer {token}"));
     match req.send_string(&body) {
         Ok(_) => Ok(()),
         Err(ureq::Error::Status(code, _)) => Err(format!("POST /api/call → HTTP {code}").into()),
@@ -163,4 +215,88 @@ pub fn get_progress(
     let url = format!("{api_base}/api/simulate/progress?runId={run_id}&size={size}");
     let body = agent.get(&url).call()?.into_string()?;
     Ok(serde_json::from_str(&body)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn client_secret_prefers_the_configured_value() {
+        assert_eq!(client_secret(Some("s3cret".into())), "s3cret");
+    }
+
+    #[test]
+    fn client_secret_falls_back_when_unset_or_blank() {
+        assert_eq!(client_secret(None), DEV_CLIENT_SECRET);
+        assert_eq!(client_secret(Some("  ".into())), DEV_CLIENT_SECRET);
+    }
+
+    #[test]
+    fn parse_token_reads_the_token_field() {
+        let token = parse_token(r#"{"token":"abc.def.ghi","expiresInSeconds":300}"#).unwrap();
+        assert_eq!(token, "abc.def.ghi");
+    }
+
+    #[test]
+    fn parse_token_rejects_bad_bodies_without_echoing_them() {
+        for body in ["{}", r#"{"token":""}"#, r#"{"token":["leaky"]}"#] {
+            let err = parse_token(body).unwrap_err().to_string();
+            assert!(err.contains("no token"));
+            assert!(!err.contains("leaky"));
+        }
+    }
+
+    #[test]
+    fn token_error_names_the_env_var_only_for_401() {
+        assert!(token_error(401).contains("ELEVATOR_CLIENT_SECRET"));
+        assert_eq!(token_error(503), "POST /api/token → HTTP 503");
+    }
+
+    fn one_shot_server(response: &'static str) -> (String, std::thread::JoinHandle<String>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let handle = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut seen = String::new();
+            let mut buf = [0u8; 4096];
+            while !seen.ends_with('}') {
+                let n = socket.read(&mut buf).unwrap();
+                if n == 0 {
+                    break;
+                }
+                seen.push_str(&String::from_utf8_lossy(&buf[..n]));
+            }
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+                response.len()
+            )
+            .unwrap();
+            seen
+        });
+        (base, handle)
+    }
+
+    #[test]
+    fn get_token_posts_the_subject_with_the_secret_header() {
+        let (base, server) = one_shot_server(r#"{"token":"t1","expiresInSeconds":300}"#);
+        assert_eq!(get_token(&agent(), &base, "rider").unwrap(), "t1");
+        let seen = server.join().unwrap();
+        assert!(seen.starts_with("POST /api/token "));
+        assert!(seen.contains("X-Client-Secret: "));
+        assert!(seen.ends_with(r#"{"subject":"rider"}"#));
+    }
+
+    #[test]
+    fn post_call_sends_the_bearer_token() {
+        let (base, server) = one_shot_server("{}");
+        post_call(&agent(), &base, "t1", "e1", 3, "cli-1", None).unwrap();
+        let seen = server.join().unwrap();
+        assert!(seen.starts_with("POST /api/call "));
+        assert!(seen.contains("Authorization: Bearer t1\r\n"));
+        let expected = r#"{"id":"cli-1","elevatorName":"e1","floor":3}"#;
+        assert!(seen.ends_with(expected));
+    }
 }

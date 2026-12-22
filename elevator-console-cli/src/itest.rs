@@ -63,10 +63,12 @@ pub fn run_itest(
         .build();
     let health_url = crate::api::health_url(api_base);
 
-    let health_ok = matches!(
-        agent.get(&health_url).call().map(|r| r.into_string().unwrap_or_default()),
-        Ok(body) if body.contains("\"status\":\"UP\"")
-    );
+    let health_ok = agent
+        .get(&health_url)
+        .call()
+        .ok()
+        .and_then(|r| r.into_string().ok())
+        .is_some_and(|body| health_is_up(&body));
     if !quiet {
         eprintln!(
             "[itest] health {} ({health_url})",
@@ -107,14 +109,14 @@ pub fn run_itest(
 
     let kube = kubectl_available();
     let api_log = if kube {
-        kubectl_logs("elevator-api")
+        kubectl_logs("elevator-api").unwrap_or_default()
     } else {
         String::new()
     };
     let app_log = if kube {
         kubectl_logs("elevator-app")
     } else {
-        String::new()
+        None
     };
     let done_re = Regex::new(&format!(r"\[call status\] (sim-{run_id}-\S+) -> DONE")).unwrap();
     let api_done: BTreeSet<&str> = done_re
@@ -122,8 +124,8 @@ pub fn run_itest(
         .map(|c| c.get(1).unwrap().as_str())
         .collect();
     let api_errors = api_log.matches("ERROR").count();
-    let app_moves = app_log.matches(">>>").count();
-    let stream_failed = app_log.contains("Kafka stream failed");
+    let app_moves = app_log.as_deref().unwrap_or("").matches(">>>").count();
+    let stream_failed = stream_failed(app_log.as_deref());
     let mode = current_mode();
 
     let (api_done_check, app_moves_check) = if kube {
@@ -144,7 +146,7 @@ pub fn run_itest(
         ("app log: elevators moved".into(), app_moves_check),
         (
             "app log: no 'Kafka stream failed'".into(),
-            Check::of(!stream_failed),
+            stream_check(stream_failed),
         ),
     ];
     let passed = all_passed(&checks);
@@ -187,6 +189,23 @@ pub fn run_itest(
         return Err(format!("integration test FAILED: {}", failed.join("; ")).into());
     }
     Ok(())
+}
+
+fn health_is_up(body: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(body).is_ok_and(|v| v["status"] == "UP")
+}
+
+fn stream_failed(app_log: Option<&str>) -> Option<bool> {
+    app_log
+        .filter(|log| !log.trim().is_empty())
+        .map(|log| log.contains("Kafka stream failed"))
+}
+
+fn stream_check(stream_failed: Option<bool>) -> Check {
+    match stream_failed {
+        Some(failed) => Check::of(!failed),
+        None => Check::Skip,
+    }
 }
 
 fn namespace() -> String {
@@ -238,7 +257,7 @@ fn poll_done(
     done
 }
 
-fn kubectl_logs(dep: &str) -> String {
+fn kubectl_logs(dep: &str) -> Option<String> {
     let out = Command::new("kubectl")
         .args([
             "-n",
@@ -249,8 +268,8 @@ fn kubectl_logs(dep: &str) -> String {
         ])
         .output();
     match out {
-        Ok(o) => strip_ansi(&String::from_utf8_lossy(&o.stdout)),
-        Err(_) => String::new(),
+        Ok(o) if o.status.success() => Some(strip_ansi(&String::from_utf8_lossy(&o.stdout))),
+        _ => None,
     }
 }
 
@@ -470,6 +489,35 @@ mod tests {
             ("api log".into(), Check::Skip),
         ];
         assert!(!all_passed(&bad));
+    }
+
+    #[test]
+    fn health_is_up_reads_only_the_top_level_status() {
+        assert!(health_is_up(r#"{"status":"UP"}"#));
+        assert!(health_is_up(r#"{ "status" : "UP", "components": {} }"#));
+        let down = r#"{"status":"DOWN","components":{"diskSpace":{"status":"UP"}}}"#;
+        assert!(!health_is_up(down));
+    }
+
+    #[test]
+    fn health_is_up_rejects_garbage() {
+        assert!(!health_is_up(""));
+        assert!(!health_is_up("not json"));
+        assert!(!health_is_up(r#"["UP"]"#));
+    }
+
+    #[test]
+    fn stream_check_skips_a_log_that_was_never_read() {
+        assert_eq!(stream_check(stream_failed(None)), Check::Skip);
+        assert_eq!(stream_check(stream_failed(Some(" \n"))), Check::Skip);
+    }
+
+    #[test]
+    fn stream_check_judges_a_log_that_was_read() {
+        let clean = Some("e1 >>> 3");
+        let broken = Some("ERROR Kafka stream failed");
+        assert_eq!(stream_check(stream_failed(clean)), Check::Pass);
+        assert_eq!(stream_check(stream_failed(broken)), Check::Fail);
     }
 
     #[test]

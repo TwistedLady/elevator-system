@@ -63,11 +63,8 @@ jobs:
       - name: Validate reactor & dependency convergence
         run: ./mvnw -B -ntp -DskipTests validate
 
-      - name: Build & unit tests
-        run: ./mvnw -B -ntp install -DskipITs
-
-      - name: Integration tests (Testcontainers)
-        run: ./mvnw -B -ntp verify -Dsurefire.skip=true
+      - name: Build, unit & integration tests (Testcontainers)
+        run: ./mvnw -B -ntp install
 
       - name: Publish test reports
         if: ${{ !cancelled() }}
@@ -145,6 +142,7 @@ jobs:
           - { name: elevator-app,         context: .,                    file: elevator-app/Dockerfile }
           - { name: elevator-api,         context: .,                    file: elevator-api/Dockerfile }
           - { name: elevator-console-web, context: ., file: elevator-console-web/Dockerfile }
+          - { name: elevator-console-cli, context: ., file: elevator-console-cli/Dockerfile }
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3

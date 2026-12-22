@@ -86,8 +86,8 @@ services:
 
   seed:
     build:
-      context: elevator-console-cli
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: elevator-console-cli/Dockerfile
     image: elevator-console-cli:local
     profiles: [seed]
     depends_on:

@@ -21,7 +21,7 @@ port streamFrame : (Value -> msg) -> Sub msg
 port streamOpened : (() -> msg) -> Sub msg
 
 
-{-| The stream dropped (JS EventSource will retry on its own). -}
+{-| The stream dropped (JS will retry on its own). -}
 port streamErrored : (() -> msg) -> Sub msg
 
 
