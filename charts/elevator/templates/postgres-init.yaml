@@ -114,7 +114,7 @@ data:
     );
   03-order-status.sql: |
     -- Order-status read-model (CQRS read-side) maintained by OrderStatusProjection.
-    -- One row per order = its lifecycle, derived from the Manager's events.
+    -- One row per order id = its latest lifecycle, derived from the Manager's events.
 
     CREATE TABLE IF NOT EXISTS order_status (
       order_id      VARCHAR(255) PRIMARY KEY,
@@ -145,4 +145,21 @@ data:
       status        VARCHAR(16)  NOT NULL,        -- PROGRESS | DONE
       created_at    TIMESTAMPTZ  NOT NULL DEFAULT now(),
       done_at       TIMESTAMPTZ
+    );
+  06-order-history.sql: |
+    CREATE TABLE IF NOT EXISTS order_history (
+      order_id       VARCHAR(255) NOT NULL,
+      created_seq_nr BIGINT       NOT NULL,
+      elevator_name  VARCHAR(255) NOT NULL,
+      floor          INT          NOT NULL,
+      status         VARCHAR(16)  NOT NULL,
+      created_at     TIMESTAMPTZ  NOT NULL,
+      done_at        TIMESTAMPTZ,
+      PRIMARY KEY (order_id, created_seq_nr)
+    );
+
+    CREATE TABLE IF NOT EXISTS order_history_call (
+      call_id        VARCHAR(255) PRIMARY KEY,
+      order_id       VARCHAR(255) NOT NULL,
+      created_seq_nr BIGINT       NOT NULL
     );
