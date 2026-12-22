@@ -123,8 +123,8 @@ loop couldn't. Actors speak only domain types; `CallConsumer` maps `CallDto → 
   ```
 
 **Crash recovery.** Two handoffs *leave* the journal, so each has a guard. The **Controller** re-asks the
-suspender and re-issues the move on `RecoveryCompleted` (the latch is still set → no duplicate; the only move
-redelivery, no move watchdog; only a door has a deadline, `door-dwell` + 5s). **Ingress** — `CallConsumer`
+suspender and re-issues the move on `RecoveryCompleted`; `remember-entities` wakes it after a node dies. Move (15s) and door
+(`door-dwell` + 5s) have deadlines. **Known gap:** a `MarkDone` lost between actors leaves its calls in PROGRESS. **Ingress** — `CallConsumer`
 **checks** `processed_calls` up front, **asks** the Coordinator and marks the id only once it has persisted
 (offsets commit after). A failed stream restarts with backoff; an unreadable record is logged and skipped.
 Don't confuse the three groupings: ingress dedup (by call **id**), same-floor grouping (by **floor**),
