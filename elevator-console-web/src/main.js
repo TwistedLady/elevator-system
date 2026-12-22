@@ -7,6 +7,7 @@ import { LineChart, ScatterChart } from 'echarts/charts';
 import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 import { APP_VERSION } from './generated/version.js';
+import { openStream } from './stream.js';
 import './styles.css';
 
 echarts.use([
@@ -66,15 +67,16 @@ const app = Elm.Main.init({
 });
 
 app.ports.connectStream.subscribe(() => {
-  const source = new EventSource('/api/elevator/stream');
-  source.onopen = () => app.ports.streamOpened.send(null);
-  source.onerror = () => app.ports.streamErrored.send(null);
-  source.onmessage = (event) => {
-    try {
-      app.ports.streamFrame.send(JSON.parse(event.data));
-    } catch (_err) {
-    }
-  };
+  openStream('/api/elevator/stream', {
+    onOpen: () => app.ports.streamOpened.send(null),
+    onError: () => app.ports.streamErrored.send(null),
+    onMessage: (event) => {
+      try {
+        app.ports.streamFrame.send(JSON.parse(event.data));
+      } catch (_err) {
+      }
+    },
+  });
 });
 
 darkMedia.addEventListener('change', (event) => app.ports.themeChanged.send(event.matches));
