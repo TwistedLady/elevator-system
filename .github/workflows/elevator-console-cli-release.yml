@@ -80,7 +80,7 @@ jobs:
       - name: Build & push image
         uses: docker/build-push-action@v6
         with:
-          context: elevator-console-cli
+          context: .
           file: elevator-console-cli/Dockerfile
           push: true
           tags: |

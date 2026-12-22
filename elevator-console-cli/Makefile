@@ -45,7 +45,7 @@ deb: ## Build a Debian package (needs: cargo install cargo-deb)
 	cargo deb
 
 docker: ## Build the container image ($(IMAGE))
-	docker build -t $(IMAGE) .
+	docker build -f Dockerfile -t $(IMAGE) ..
 
 dist: release ## Stripped binary + sha256 in dist/
 	mkdir -p dist
