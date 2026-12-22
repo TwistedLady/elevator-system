@@ -1,6 +1,6 @@
 # Additive BI NetworkPolicies (a UNION with the parent's base; the whole subchart is skipped when
 # bi.enabled is false, so no conditionals): bi<->bi driver/executor RPC, bi->kafka (read elevator-state),
-# bi->postgres (read order_status). The stats read-model is a Parquet file, so there's no analytics DB.
+# bi->postgres (read order_history). The stats read-model is a Parquet file, so there's no analytics DB.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
