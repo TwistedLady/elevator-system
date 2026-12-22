@@ -63,11 +63,8 @@ jobs:
       - name: Validate reactor & dependency convergence
         run: ./mvnw -B -ntp -DskipTests validate
 
-      - name: Build & unit tests
-        run: ./mvnw -B -ntp install -DskipITs
-
-      - name: Integration tests (Testcontainers)
-        run: ./mvnw -B -ntp verify -Dsurefire.skip=true
+      - name: Build, unit & integration tests (Testcontainers)
+        run: ./mvnw -B -ntp install
 
       - name: Publish test reports
         if: ${{ !cancelled() }}
