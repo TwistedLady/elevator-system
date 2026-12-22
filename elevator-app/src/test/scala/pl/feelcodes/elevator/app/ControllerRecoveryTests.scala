@@ -13,6 +13,7 @@ import pl.feelcodes.elevator.app.actors.{Controller, Doorman, Manager, Operator,
 import pl.feelcodes.elevator.common.core.domain.*
 import pl.feelcodes.elevator.common.dto.ElevatorStateDto
 
+import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
 
 object ControllerRecoveryTests {
@@ -44,7 +45,8 @@ final class ControllerRecoveryTests
 
   private def newTestKit(
       suspend: ActorRef[SuspendManager.Command] = spawn(SuspendManager()),
-      publish: ElevatorStateDto => Unit = _ => ()) =
+      publish: ElevatorStateDto => Unit = _ => (),
+      doorDeadline: FiniteDuration = 10.seconds) =
     val operatorProbe = createTestProbe[Operator.Command]()
     val managerProbe = createTestProbe[Manager.Command]()
     val doormanProbe = createTestProbe[Doorman.Command]()
@@ -56,7 +58,7 @@ final class ControllerRecoveryTests
       (name: String) => TestEntityRef(Doorman.TypeKey, name, doormanProbe.ref)
     val kit = EventSourcedBehaviorTestKit[Controller.Command, Controller.Event, Controller.State](
       system,
-      Controller("lift-a", operatorProvider, managerProvider, suspend, doormanProvider, publish)
+      Controller("lift-a", operatorProvider, managerProvider, suspend, doormanProvider, publish, doorDeadline)
     )
     (kit, operatorProbe, managerProbe, doormanProbe)
 
@@ -81,7 +83,7 @@ final class ControllerRecoveryTests
       before.orders shouldBe empty
 
       esTestKit.restart()
-      esTestKit.getState() shouldBe before
+      eventually(esTestKit.getState() shouldBe before.copy(waiting = false))
     }
 
     "reveal suspended only when genuinely held on the gate, not on a normal move request" in {
@@ -149,6 +151,44 @@ final class ControllerRecoveryTests
 
       esTestKit.runCommand(Controller.DoorClosed(Floor(3)))
       operatorProbe.expectMessageType[Operator.Move].command shouldBe Command.Stop()
+    }
+
+    "move again after a crash with the door open and no orders left" in {
+      val (esTestKit, operatorProbe, _, doormanProbe) = newTestKit()
+      val here = orderAt("o-6", 0)
+
+      esTestKit.runCommand(Controller.Process(Set(here)))
+      operatorProbe.expectMessageType[Operator.Move]
+      esTestKit.runCommand(Controller.MarkExecuted(ElevatorState(Direction.Up, Motion.Stopped, Floor(0))))
+      doormanProbe.expectMessageType[Doorman.Serve]
+      esTestKit.getState().waiting shouldBe true
+
+      esTestKit.restart()
+      eventually(esTestKit.getState().waiting shouldBe false)
+
+      esTestKit.runCommand(Controller.Process(Set(orderAt("o-7", 4))))
+      operatorProbe.expectMessageType[Operator.Move].command shouldBe Command.Go(Direction.Up)
+    }
+
+    "resume when the Doorman never reports the door closed" in {
+      val (esTestKit, operatorProbe, _, doormanProbe) = newTestKit(doorDeadline = 200.millis)
+
+      esTestKit.runCommand(Controller.Process(Set(orderAt("o-8", 3), orderAt("o-9", 7))))
+      operatorProbe.expectMessageType[Operator.Move]
+      esTestKit.runCommand(Controller.MarkExecuted(ElevatorState(Direction.Up, Motion.Moving, Floor(3))))
+      doormanProbe.expectMessageType[Doorman.Serve]
+
+      operatorProbe.expectMessageType[Operator.Move].command shouldBe Command.Go(Direction.Up)
+    }
+
+    "ignore a DoorClosed that belongs to no open door" in {
+      val (esTestKit, operatorProbe, _, _) = newTestKit()
+
+      esTestKit.runCommand(Controller.Process(Set(orderAt("o-10", 5))))
+      operatorProbe.expectMessageType[Operator.Move]
+
+      esTestKit.runCommand(Controller.DoorClosed(Floor(2))).events shouldBe empty
+      esTestKit.getState().waiting shouldBe true
     }
 
     "release the waiting flag on MoveRetry so a failed ask does not strand the car" in {

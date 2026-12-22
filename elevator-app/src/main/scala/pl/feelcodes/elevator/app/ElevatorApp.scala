@@ -76,7 +76,7 @@ object ElevatorApp extends App {
           Doorman(publishDoor, doorDwell)
         })
         sharding.init(Entity(Controller.TypeKey) { e =>
-          Controller(e.entityId, operatorProvider, managerProvider, suspendManager, doormanProvider, publishers.elevator.publish)
+          Controller(e.entityId, operatorProvider, managerProvider, suspendManager, doormanProvider, publishers.elevator.publish, doorDwell + 5.seconds)
         })
         sharding.init(Entity(Manager.TypeKey) { e =>
           Manager(e.entityId, coordinatorProvider, controllerProvider, passengerManagerProvider, publishers.order.publish)

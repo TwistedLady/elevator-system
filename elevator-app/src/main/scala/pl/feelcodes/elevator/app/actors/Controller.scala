@@ -29,7 +29,8 @@ object Controller:
             managerProvider: String => EntityRef[Manager.Command],
             suspendManager: ActorRef[SuspendManager.Command],
             doormanProvider: String => EntityRef[Doorman.Command],
-            publish: ElevatorStateDto => Unit): Behavior[Command] =
+            publish: ElevatorStateDto => Unit,
+            doorDeadline: FiniteDuration = 10.seconds): Behavior[Command] =
     Behaviors.setup { context =>
       Behaviors.withTimers { timers =>
 
@@ -43,10 +44,9 @@ object Controller:
           case Failure(_)                                => MoveRetry
         }
 
-      def issueMove(s: State): Unit =
-        ControllerLogic.nextCommand(s, s.orders).foreach { command =>
-          operatorProvider(s.elevatorName) ! Operator.Move(s.elevatorName, s.elevatorState, command)
-        }
+      def release(): Effect[Event, State] =
+        timers.cancel("door-deadline")
+        Effect.persist(WaitingSet(false)).thenRun((s: State) => context.self ! ChooseNext(s.orders))
 
       def publishState(s: State, suspended: Boolean): Unit =
         publish(ElevatorStateDto(s.elevatorName,
@@ -76,12 +76,17 @@ object Controller:
                   newState.direction.toString, newState.motion.toString, newState.floor.num))
                 suspendManager ! SuspendManager.Arrived(s.elevatorName, newState.floor)
                 served.foreach(o => managerProvider(s.elevatorName) ! Manager.MarkDone(o.id))
-                if served.nonEmpty then doormanProvider(s.elevatorName) ! Doorman.Serve(s.elevatorName, newState.floor)
+                if served.nonEmpty then
+                  timers.startSingleTimer("door-deadline", DoorDeadline, doorDeadline)
+                  doormanProvider(s.elevatorName) ! Doorman.Serve(s.elevatorName, newState.floor)
                 else context.self ! ChooseNext(s.orders)
               }
 
             case DoorClosed(_) =>
-              Effect.persist(WaitingSet(false)).thenRun(s => context.self ! ChooseNext(s.orders))
+              if timers.isTimerActive("door-deadline") then release() else Effect.none
+
+            case DoorDeadline =>
+              release()
 
             case ChooseNext(orders) =>
               if ControllerLogic.shouldAct(state, orders) then
@@ -93,7 +98,11 @@ object Controller:
 
             case MoveDecision(allowed) =>
               timers.cancel("suspend-reveal")
-              if allowed then Effect.none.thenRun(s => issueMove(s))
+              if allowed then
+                ControllerLogic.nextCommand(state, state.orders) match
+                  case Some(command) =>
+                    Effect.none.thenRun(s => operatorProvider(s.elevatorName) ! Operator.Move(s.elevatorName, s.elevatorState, command))
+                  case None => Effect.persist(WaitingSet(false))
               else Effect.persist(WaitingSet(false)).thenRun(s => publishState(s, suspended = false))
 
             case MoveRetry =>
