@@ -44,6 +44,8 @@ elevator:
     token-ttl-seconds: 300
     client-secret: ${ELEVATOR_CLIENT_SECRET:dev-secret}
     signing-key-file: ${ELEVATOR_JWT_SIGNING_KEY_FILE:}
+  simulate:
+    enabled: false
   pod-name: ${ELEVATOR_POD_NAME:}
 management:
   health:
