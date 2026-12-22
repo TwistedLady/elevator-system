@@ -39,7 +39,7 @@ Port **8080**. `POST /api/call` and `POST /api/board` need a Bearer JWT; everyth
 | `POST /api/token` | Dev issuer: `{"subject":…}` + `X-Client-Secret` → signed RS256 JWT. `GET /oauth2/jwks` publishes the key. |
 | `GET /api/elevator[/{name}]` | Latest state — all, or one (`404`). `/stream` is an SSE live feed. |
 | `GET /api/call/{id}` | Call lifecycle `PROGRESS → DONE`, or `404`. |
-| `POST /api/simulate` | Burst of 100 calls → `{runId, count, ids}`; `GET /api/simulate/progress?runId=` for the rollup. |
+| `POST /api/simulate` | Burst of 100 anonymous calls → `{runId, count, ids}`; `GET /api/simulate/progress?runId=` for the rollup. `404` unless `ELEVATOR_SIMULATE_ENABLED`. |
 | `GET /api/config`, `/api/version` | Fleet + max floor · running version. |
 | `GET /api/stats/…` | All BI under `/api/stats`: `/mileage` `/served` `/latency` (+`/calls`) `/conflicts` (`404` when BI is off). |
 | `GET /actuator/health` | Health incl. Kafka readiness. |
@@ -47,8 +47,9 @@ Port **8080**. `POST /api/call` and `POST /api/board` need a Bearer JWT; everyth
 **Auth.** Identity is proven, not claimed: `POST /api/call` sets `passengerId` from the token's `sub`;
 no/invalid token → **401**. Enforcement lives **only in `elevator-api`** — the app / Kafka layer is
 untouched. `POST /api/token` is a dev stand-in for a real login (RS256, `elevator.auth.*`: `token-ttl-seconds`
-300, `client-secret` = `ELEVATOR_CLIENT_SECRET`). The signing key is in-process, so multiple api replicas
-reject each other's tokens — mount a fixed key as a Secret before scaling past one.
+300, `client-secret` = `ELEVATOR_CLIENT_SECRET`; the CLI's `call` reads the same env). The chart keeps the
+secret and the signing key in the `elevator-api-auth` Secret, so all replicas accept each other's tokens;
+with no key file (local) the key is in-process.
 
 ## How it's built
 
@@ -123,8 +124,9 @@ loop couldn't. Actors speak only domain types; `CallConsumer` maps `CallDto → 
 
 **Crash recovery.** Two handoffs *leave* the journal, so each has a guard. The **Controller** re-asks the
 suspender and re-issues the move on `RecoveryCompleted` (the latch is still set → no duplicate; the only move
-redelivery, no wall-clock watchdog). **Ingress** — `CallConsumer` **checks** `processed_calls` up front, forwards,
-then marks the id (offsets commit after); claim-last just reprocesses and the projections UPSERT by id.
+redelivery, no move watchdog; only a door has a deadline, `door-dwell` + 5s). **Ingress** — `CallConsumer`
+**checks** `processed_calls` up front, **asks** the Coordinator and marks the id only once it has persisted
+(offsets commit after). A failed stream restarts with backoff; an unreadable record is logged and skipped.
 Don't confuse the three groupings: ingress dedup (by call **id**), same-floor grouping (by **floor**),
 passenger tally (by **person**).
 
@@ -132,7 +134,7 @@ passenger tally (by **person**).
 
 The journal is the write-side source of truth. Three exactly-once Pekko projections (role-gated to `read-model`
 nodes) replay it into queryable tables — `ElevatorStateProjection → elevator_state_view`, `OrderStatusProjection
-→ order_status`, `CallStatusProjection → call_status`. So: live dashboard → Kafka `elevator-state` (push, "now"
+→ order_status` (latest per id) + `order_history` (one row per order incarnation — ids recycle), `CallStatusProjection → call_status`. So: live dashboard → Kafka `elevator-state` (push, "now"
 only); durable snapshot → `elevator_state_view`; "was call/order X done?" → `call_status` / `order_status`
 (what `GET /api/call/{id}` reads). The api still serves live state from its in-memory Kafka store, not the
 durable view — pointing it there is the next step.
@@ -140,7 +142,7 @@ durable view — pointing it there is the next step.
 ## Config, test, ship
 
 **Config** — all app params live in one ConfigMap `elevator-config` (from `charts/elevator`); editing it
-hot-reloads in-process (~5s poll, no restart). The api validates calls — `400` on a bad floor
+hot-reloads in-process (~5s poll, no restart); other keys roll the api on `helm upgrade`. The api validates calls — `400` on a bad floor
 (`ELEVATOR_MAXFLOOR`, 15) or unknown elevator (`ELEVATOR_ELEVATORS`, e1..e10); the app never validates, and a
 missing ConfigMap makes the api fail to start. `ELEVATOR_ENGINE` (fast/slow) and `ELEVATOR_BI_ENABLED` are hot.
 
@@ -154,7 +156,7 @@ missing ConfigMap makes the api fail to start. `ELEVATOR_ENGINE` (fast/slow) and
 | Tool | Owns |
 |---|---|
 | **Terraform** (`terraform/`) | kind cluster, Calico CNI, api TLS secret, ghcr pull secret |
-| **Helm** (`charts/elevator/`) | every k8s object + `engine` / `bi.enabled` / `seed` toggles |
+| **Helm** (`charts/elevator/`) | every k8s object + `engine` / `bi.enabled` / `seed` / `api.simulate.enabled` toggles (last two off by default, on in dev) |
 | **Skaffold** | build images → load into kind → deploy chart |
 
 ```bash
@@ -164,7 +166,8 @@ skaffold run -p bi           # Spark BI on   ·   -p full = api:2 + BI (needs a 
 ```
 
 `terraform apply` **before** Skaffold; tear down with `terraform destroy`, **never** `kind delete` (state drifts).
-Kafka and Postgres each get a PVC, so a restart keeps both the feed and the journal.
+Kafka and Postgres each get a PVC, so a restart keeps both the feed and the journal. `db/init` runs only on an
+empty volume: after a schema change, wipe and reseed.
 
 Everything lands in the **`elevator` namespace** — never `default`. Terraform creates it (it runs
 first, and the `elevator-api-tls` and `ghcr-pull` secrets it writes must land there; secrets are
@@ -195,8 +198,8 @@ one-lift-per-passenger audit — all under `/api/stats`.
 
 ## CI/CD, versioning, build
 
-`ci.yml` (push + PR) gates `cd.yml` — a red build never ships. CI runs the JVM build (`validate → install
--DskipITs → verify`, Temurin 21) and the Rust console (`fmt`, `clippy -D warnings`, `test`, `--release`) —
+`ci.yml` (push + PR) gates `cd.yml` — a red build never ships. CI runs the JVM build (`install`, unit + IT,
+Temurin 21) and the Rust console (`fmt`, `clippy -D warnings`, `test`, `--release`) —
 Maven never compiles the console, so CI is its only gate. `cd.yml` is tag-only: a `v*` tag publishes
 `ghcr.io/<owner>/elevator-{app,api,console-web,bi}` + a Release, then `helm upgrade --install` on a self-hosted
 runner (cloud runners can't reach local kind). Versioning is one **`VERSION`** file, bumped by **release-please**
