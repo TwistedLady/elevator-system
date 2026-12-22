@@ -1,6 +1,6 @@
 # BI stack for the Spark stats job: config ConfigMap, Spark-on-k8s RBAC (driver creates/watches/deletes
 # executor pods + cleans up their services/configmaps/PVCs via deletecollection), and a CronJob whose
-# Job pod IS the Spark driver (client mode) — each tick does ONE pass (Kafka + order_status -> join ->
+# Job pod IS the Spark driver (client mode) — each tick does ONE pass (Kafka + order_history -> join ->
 # overwrite the shared Parquet, read by the api via DuckDB), then exits so nothing holds CPU between runs.
 # concurrencyPolicy Forbid + activeDeadline keep runs from overlapping the next tick.
 apiVersion: v1
@@ -17,7 +17,8 @@ data:
   ELEVATOR_KAFKA_CALL_TOPIC: {{ .Values.global.kafka.callTopic | quote }}
   ELEVATOR_BI_SOURCE_JDBC_URL: "jdbc:postgresql://{{ .Values.global.postgres.host }}:5432/{{ .Values.global.postgres.database }}"
   ELEVATOR_PG_USER: {{ .Values.global.postgres.user | quote }}
-  ELEVATOR_BI_ORDER_STATUS_TABLE: "order_status"
+  ELEVATOR_BI_ORDER_HISTORY_TABLE: "order_history"
+  ELEVATOR_BI_ORDER_HISTORY_CALL_TABLE: "order_history_call"
   ELEVATOR_BI_CALL_STATUS_TABLE: "call_status"
   ELEVATOR_BI_FACT_PARQUET_PATH: "file:///data/elevator-facts.parquet"
   ELEVATOR_BI_RUN_ONCE: "true"

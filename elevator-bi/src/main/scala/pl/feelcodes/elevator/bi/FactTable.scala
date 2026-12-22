@@ -6,17 +6,17 @@ package pl.feelcodes.elevator.bi
   *   - ELEVATOR: one row per lift, carrying floors_travelled (mileage). Folded here
   *     because its source is the elevator-state topic, which the api's DuckDB layer
   *     cannot read — everything else the api derives itself.
-  *   - ORDER:    one row per order (a lift's leg of service) with its lifecycle timing
-  *     and service duration.
+  *   - ORDER:    one row per order incarnation (a lift's leg of service; the order id
+  *     recycles per lift + floor) with its lifecycle timing and service duration.
   *   - CALL:     one row per passenger call, with its own received->done timing AND the
-  *     served window (served_from/served_to) of the order it was assigned to, so
+  *     served window (served_from/served_to) of the incarnation that served it, so
   *     per-passenger conflict detection needs only CALL rows.
   *
   * Columns are a nullable superset across grains (activity/OBT style); the api's views
   * filter by `grain` and compute served counts, call latency and passenger conflicts.
   */
 
-import org.apache.spark.sql.functions.{col, lit}
+import org.apache.spark.sql.functions.{coalesce, col, lit}
 import org.apache.spark.sql.{Column, DataFrame, Dataset, SparkSession}
 
 object FactTable {
@@ -24,8 +24,8 @@ object FactTable {
   private def secondsBetween(from: Column, to: Column): Column =
     to.cast("double") - from.cast("double")
 
-  def build(mileage: Dataset[MileageRow], orderStatus: DataFrame, callStatus: DataFrame,
-            calls: DataFrame, spark: SparkSession): DataFrame = {
+  def build(mileage: Dataset[MileageRow], orderHistory: DataFrame, orderCalls: DataFrame,
+            callStatus: DataFrame, calls: DataFrame, spark: SparkSession): DataFrame = {
 
     val elevatorRows = mileage.toDF("elevator_name", "floors_travelled").select(
       lit("ELEVATOR").as("grain"),
@@ -43,7 +43,7 @@ object FactTable {
       lit(null).cast("timestamp").as("served_from"),
       lit(null).cast("timestamp").as("served_to"))
 
-    val orderRows = orderStatus.select(
+    val orderRows = orderHistory.select(
       lit("ORDER").as("grain"),
       col("elevator_name"),
       col("floor").cast("int"),
@@ -59,21 +59,28 @@ object FactTable {
       col("created_at").cast("timestamp").as("served_from"),
       col("done_at").cast("timestamp").as("served_to"))
 
-    // The served window of each order, to hang onto its calls for conflict detection.
-    val orderWindow = orderStatus.select(
+    // The served window of each incarnation, to hang onto its calls for conflict detection.
+    val orderWindow = orderHistory.select(
       col("order_id").as("ow_order_id"),
+      col("created_seq_nr").as("ow_seq_nr"),
       col("created_at").cast("timestamp").as("ow_from"),
       col("done_at").cast("timestamp").as("ow_to"))
 
+    val servedBy = orderCalls.select(
+      col("call_id"),
+      col("order_id").as("sb_order_id"),
+      col("created_seq_nr").as("sb_seq_nr"))
+
     val callRows = callStatus
       .join(calls.select(col("call_id"), col("passenger_id")), Seq("call_id"), "left")
-      .join(orderWindow, callStatus("order_id") === col("ow_order_id"), "left")
+      .join(servedBy, Seq("call_id"), "left")
+      .join(orderWindow, col("sb_order_id") === col("ow_order_id") && col("sb_seq_nr") === col("ow_seq_nr"), "left")
       .select(
         lit("CALL").as("grain"),
         callStatus("elevator_name"),
         callStatus("floor").cast("int"),
         lit(null).cast("long").as("floors_travelled"),
-        callStatus("order_id"),
+        coalesce(col("sb_order_id"), callStatus("order_id")).as("order_id"),
         callStatus("call_id"),
         col("passenger_id"),
         callStatus("status"),

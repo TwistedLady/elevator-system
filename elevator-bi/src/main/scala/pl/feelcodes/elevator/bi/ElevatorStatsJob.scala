@@ -7,7 +7,7 @@ import pl.feelcodes.elevator.bi.config.BiConfig
 import pl.feelcodes.elevator.bi.kafka.{CallSchema, ElevatorStateSchema}
 import pl.feelcodes.elevator.bi.sink.ParquetSink
 
-/** Spark batch BI job: re-scan the elevator-state topic + the order_status / call_status
+/** Spark batch BI job: re-scan the elevator-state topic + the order_history / call_status
   * read models each cycle and overwrite one detailed fact table ([[FactTable]]). The api
   * reads that single file via DuckDB and computes every stat as a view — no analytics DB.
   * Loops to stay fresh; the model is small so a full re-scan is cheap.
@@ -42,12 +42,13 @@ object ElevatorStatsJob {
   }
 
   def refreshOnce(spark: SparkSession, cfg: BiConfig): Unit = {
-    val orderStatus = readOrderStatus(spark, cfg)
-    val callStatus  = readCallStatus(spark, cfg)
-    val calls       = readCalls(spark, cfg)
-    val mileage     = ElevatorStats.mileage(readStateEvents(spark, cfg), spark)
+    val callStatus   = readTable(spark, cfg, cfg.callStatusTable)
+    val orderCalls   = readTable(spark, cfg, cfg.orderHistoryCallTable)
+    val orderHistory = readTable(spark, cfg, cfg.orderHistoryTable)
+    val calls        = readCalls(spark, cfg)
+    val mileage      = ElevatorStats.mileage(readStateEvents(spark, cfg), spark)
 
-    val facts = FactTable.build(mileage, orderStatus, callStatus, calls, spark).cache()
+    val facts = FactTable.build(mileage, orderHistory, orderCalls, callStatus, calls, spark).cache()
     try {
       ParquetSink.write(facts, cfg.factPath)
       val byGrain = facts.groupBy(col("grain")).count().collect()
@@ -74,12 +75,6 @@ object ElevatorStatsJob {
       .where(col("elevatorName").isNotNull.and(col("floor").isNotNull))
       .as[StateEvent]
   }
-
-  private def readOrderStatus(spark: SparkSession, cfg: BiConfig): DataFrame =
-    readTable(spark, cfg, cfg.orderStatusTable)
-
-  private def readCallStatus(spark: SparkSession, cfg: BiConfig): DataFrame =
-    readTable(spark, cfg, cfg.callStatusTable)
 
   private def readTable(spark: SparkSession, cfg: BiConfig, table: String): DataFrame =
     spark.read
