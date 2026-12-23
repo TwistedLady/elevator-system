@@ -55,7 +55,7 @@ object Controller:
         s.waiting && !doorOpen && from.forall(_ == s.elevatorState)
 
       def awaitsDecision(s: State, ask: Long = lastAsk): Boolean =
-        s.waiting && ask == lastAsk && !doorOpen && !timers.isTimerActive("move-deadline")
+        s.waiting && ask == lastAsk && !doorOpen
 
       def release(): EffectBuilder[Event, State] =
         timers.cancel("door-deadline")
