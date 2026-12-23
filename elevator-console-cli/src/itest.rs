@@ -196,9 +196,9 @@ fn health_is_up(body: &str) -> bool {
 }
 
 fn stream_failed(app_log: Option<&str>) -> Option<bool> {
-    app_log
-        .filter(|log| !log.trim().is_empty())
-        .map(|log| log.contains("Kafka stream failed"))
+    app_log.filter(|log| !log.trim().is_empty()).map(|log| {
+        log.contains("Kafka stream failed") || log.contains("-consumer failed, restarting")
+    })
 }
 
 fn stream_check(stream_failed: Option<bool>) -> Check {
@@ -516,8 +516,10 @@ mod tests {
     fn stream_check_judges_a_log_that_was_read() {
         let clean = Some("e1 >>> 3");
         let broken = Some("ERROR Kafka stream failed");
+        let looping = Some("WARN board-consumer failed, restarting");
         assert_eq!(stream_check(stream_failed(clean)), Check::Pass);
         assert_eq!(stream_check(stream_failed(broken)), Check::Fail);
+        assert_eq!(stream_check(stream_failed(looping)), Check::Fail);
     }
 
     #[test]
