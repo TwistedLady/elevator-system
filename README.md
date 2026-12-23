@@ -23,7 +23,8 @@ docker compose -f docker-compose.demo.yml down               # stop (add -v to w
 Watch it live — two consoles, each with **Chart · Trend · Sim** tabs, both talking to the api **only over
 HTTP** (never Kafka):
 
-- **Rust TUI** — `cd elevator-console-cli && cargo run -- monitor` (`watch` streams to stdout).
+- **Rust TUI** — `cd elevator-console-cli && cargo run -- monitor` (`watch` streams to stdout). It talks to the
+  kind cluster (`https://localhost:48080`); for compose set `ELEVATOR_API=http://localhost:8080`.
 - **Elm browser** — `cd elevator-console-web && npm install && npm start` (proxies `/api` to `:8080`).
 
 The **Sim** tab triggers a server-side run via `POST /api/simulate` (see below).
@@ -70,12 +71,11 @@ flowchart LR
   console["consoles (Rust · Elm)"] -->|"POST /api/call (JWT) · GET /api/…"| api["elevator-api"]
   api -->|produce| calls[("Kafka elevator-calls")] --> app["elevator-app (Pekko)"]
   app -->|produce| state[("Kafka elevator-state")] -->|cache + live view| api
-  state --> console
   app -->|journal + projections| pg[("Postgres")] -->|R2DBC reads| api
 ```
 
-Topics are keyed by `elevatorName`: `elevator-calls` + `elevator-board` (api → app) and app → out `elevator-state`
-(api/consoles/BI) plus `elevator-order-state` / `elevator-call-state` (BI only).
+Topics are keyed by `elevatorName`. Api → app: `elevator-calls` (BI reads it too), `elevator-board`. App → api:
+`elevator-state` (BI too), `elevator-door-state`. `elevator-order-state` / `elevator-call-state` have no reader yet.
 
 ### The actors
 
@@ -84,15 +84,15 @@ the **Operator** is a stateless worker. Each move flows Coordinator → Manager 
 
 | Actor | Owns | Key messages |
 |---|---|---|
-| **Coordinator** | call status (`Map[CallId, Floor]`) | `Handle`→`CallReceived` (PROGRESS); `AssignOrder`→`CallAssigned`; `MarkDone`→`CallDone` (DONE) |
+| **Coordinator** | call status (`Map[CallId, Floor]`) | `Accept`→`CallReceived` (PROGRESS); `AssignOrder`→`CallAssigned`; `MarkDone`→`CallDone` (DONE) |
 | **Manager** | call ↔ order (`Map[OrderId, Order]`) | `Combine`→`OrderCreated/Extended` (PROGRESS); `MarkDone`→`OrderDone` (DONE), frees passengers |
 | **Controller** | movement (`waiting · state · Set[Order]`) | `Process`→`OrderAccepted`; `ChooseNext`→`WaitingSet(true)`; `MarkExecuted`→`ElevatorStateUpdated` (+ publish) |
 | **Operator** | — (stateless) | `Move` → no event → `Controller.MarkExecuted` |
 
-The Controller **drives its own loop**: after each move it self-sends `ChooseNext`. Pacing is real travel
-time — `Engine.cost` busy-sleeps (`SlowEngine` 2s, `FastEngine` 100ms), the system's only clock, not a timer.
-Because `ChooseNext`/`WaitingSet` are persisted, a crash mid-move re-issues the move on recovery — a blocking
-loop couldn't. Actors speak only domain types; `CallConsumer` maps `CallDto → Call` at the edge.
+The Controller **drives its own loop**: after each move it self-sends `ChooseNext`. Travel time is `Engine.cost`,
+a blocking sleep (`SlowEngine` 2s, `FastEngine` 100ms); the door dwell and the same-floor stagger are timers on
+top. The wait is persisted (`WaitingSet`), so a crash mid-move sends the move again. The answer names the state the
+move started from, so it counts once. Actors speak only domain types; `CallConsumer` maps `CallDto → Call`.
 
 ### The four patterns worth studying
 
@@ -122,13 +122,14 @@ loop couldn't. Actors speak only domain types; `CallConsumer` maps `CallDto → 
   java -cp elevator-app/target/elevator-app-*.jar pl.feelcodes.elevator.app.lab.BoardingLab 7
   ```
 
-**Crash recovery.** Two handoffs *leave* the journal, so each has a guard. The **Controller** re-asks the
-suspender and re-issues the move on `RecoveryCompleted`; `remember-entities` wakes it after a node dies. Move (15s) and door
-(`door-dwell` + 5s) have deadlines. **Known gap:** a `MarkDone` lost between actors leaves its calls in PROGRESS. **Ingress** — `CallConsumer`
-**checks** `processed_calls` up front, **asks** the Coordinator and marks the id only once it has persisted
-(offsets commit after). A failed stream restarts with backoff; an unreadable record is logged and skipped.
-Don't confuse the three groupings: ingress dedup (by call **id**), same-floor grouping (by **floor**),
-passenger tally (by **person**).
+**Crash recovery.** State comes back from the journal; a message in flight does not. The **Controller** guards its
+own loop: `remember-entities` wakes it after a node dies, it asks for the move again, and move (15s) and door
+(`door-dwell` + 5s) have deadlines. **Known gap:** the other tells (`Route`, `Combine`, `Process`, `AssignOrder`,
+`MarkDone`, `Free`) are at-most-once and nobody repeats them — one lost in a crash leaves its call in PROGRESS or
+its passenger busy. **Ingress** — `CallConsumer` **checks** `processed_calls` up front, **asks** the Coordinator and
+marks a lift's ids only once it has persisted them (offsets commit after). A failed stream restarts with backoff; a
+record it cannot read or store is logged and skipped. Don't confuse the three groupings: ingress dedup (by call
+**id**), same-floor grouping (by **floor**), passenger tally (by **person**).
 
 ### Read model (CQRS)
 
@@ -141,14 +142,14 @@ durable view — pointing it there is the next step.
 
 ## Config, test, ship
 
-**Config** — all app params live in one ConfigMap `elevator-config` (from `charts/elevator`); editing it
-hot-reloads in-process (~5s poll, no restart); other keys roll the api on `helm upgrade`. The api validates calls — `400` on a bad floor
-(`ELEVATOR_MAXFLOOR`, 15) or unknown elevator (`ELEVATOR_ELEVATORS`, e1..e10); the app never validates, and a
-missing ConfigMap makes the api fail to start. `ELEVATOR_ENGINE` (fast/slow) and `ELEVATOR_BI_ENABLED` are hot.
+**Config** — all app params live in one ConfigMap `elevator-config` (from `charts/elevator`). Three keys hot-reload
+in-process (~5s poll): `ELEVATOR_MAXFLOOR` (15), `ELEVATOR_ELEVATORS` (e1..e10), `ELEVATOR_ENGINE` (fast/slow); the
+others roll the api on `helm upgrade`. The api answers `400` on a bad floor, elevator or id; the app never checks
+floors or names, and a missing ConfigMap makes the api fail to start.
 
 **Test** — `./mvnw test` (unit: logic, strategy, evolution, recovery, serialization, auth) · `./mvnw verify`
-(+ Testcontainers IT: Spring + Kafka + Postgres). The Rust console is the e2e harness: `selftest`, `itest
---count 20` (fire calls, poll to DONE, cross-check `kubectl` logs). A pre-commit hook runs `itest`
+(+ Testcontainers IT: Spring + Kafka + Postgres). The Rust console is the e2e harness: `selftest`, `itest`
+(fires the fixed burst of 100 calls, polls to DONE, cross-checks `kubectl` logs). A pre-commit hook runs `itest`
 (`git config core.hooksPath scripts/hooks`); it skips when kind is unreachable or with `SKIP_ITEST=1`.
 
 **Run on kind** — three tools, one job each, no shell scripts:
@@ -172,7 +173,8 @@ empty volume: after a schema change, wipe and reseed.
 Everything lands in the **`elevator` namespace** — never `default`. Terraform creates it (it runs
 first, and the `elevator-api-tls` and `ghcr-pull` secrets it writes must land there; secrets are
 namespaced, so a secret in `default` is invisible to the pods and the api will not start). The
-Helm release is pinned to it too, which makes `kubectl delete ns elevator` a complete teardown.
+Helm release is pinned to it too. `kubectl delete ns elevator` removes all of that, also the two
+secrets, so run `terraform apply` before the next deploy; BI files stay on the node.
 
 The api is on `localhost:48080` and the console on `localhost:48081` whenever the cluster is up —
 Terraform's kind node publishes both NodePorts, so Skaffold defines no port-forwards (one on the
