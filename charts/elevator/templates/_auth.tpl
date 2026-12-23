@@ -6,9 +6,11 @@
 {{- if not (hasKey .Values.api "generatedAuth") -}}
 {{- $live := lookup "v1" "Secret" .Release.Namespace "elevator-api-auth" | default dict -}}
 {{- $data := get $live "data" | default dict -}}
-{{- $client := get $data "client-secret" | default (randAlphaNum 40 | b64enc) -}}
+{{- $client := get $data "client-secret" -}}
 {{- if .Values.api.auth.clientSecret -}}
 {{- $client = .Values.api.auth.clientSecret | b64enc -}}
+{{- else if or (not $client) (eq $client ("dev-secret" | b64enc)) -}}
+{{- $client = randAlphaNum 40 | b64enc -}}
 {{- end -}}
 {{- $key := get $data "jwt-signing-key.pem" -}}
 {{- if not $key -}}
