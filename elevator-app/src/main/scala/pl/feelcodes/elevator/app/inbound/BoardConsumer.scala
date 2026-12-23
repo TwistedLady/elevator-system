@@ -17,9 +17,9 @@ import pl.feelcodes.elevator.common.serializable.Json
 import scala.util.Try
 
 /** Reads boarding signals (a passenger stepping in) from Kafka and delivers each to its elevator's
-  * Doorman as `Boarded`. Boarding is a live signal that only matters while a door is open, so it
-  * starts at `latest` (no replay) and needs no dedup — a stale or duplicate Boarded is ignored by
-  * the Doorman. Routing to the sharded Doorman means any replica can forward it. */
+  * Doorman as `Boarded`. It only matters while a door is open, so a new group starts at `latest`
+  * and nothing is deduplicated. After a restart it resumes at the committed offset: the Doorman
+  * ignores an old Boarded, or at worst closes an open door early. */
 object BoardConsumer {
   private final case class ConsumerConf(bootstrapServers: String, groupId: String, boardTopic: String)
 
