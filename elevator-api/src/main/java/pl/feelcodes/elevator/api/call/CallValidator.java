@@ -5,7 +5,11 @@ import jakarta.validation.ConstraintValidatorContext;
 import pl.feelcodes.elevator.api.config.ElevatorLimits;
 import pl.feelcodes.elevator.common.dto.Ids;
 
+import java.util.regex.Pattern;
+
 public class CallValidator implements ConstraintValidator<ValidCall, CallRequestDto> {
+
+    private static final Pattern READABLE_IN_URL = Pattern.compile("[^/\\\\%;]*");
 
     private final ElevatorLimits limits;
 
@@ -37,8 +41,8 @@ public class CallValidator implements ConstraintValidator<ValidCall, CallRequest
             valid = false;
         }
 
-        if (dto.id() != null && !Ids.valid(dto.id())) {
-            ctx.buildConstraintViolationWithTemplate(Ids.Rule())
+        if (dto.id() != null && !(Ids.valid(dto.id()) && READABLE_IN_URL.matcher(dto.id()).matches())) {
+            ctx.buildConstraintViolationWithTemplate(Ids.Rule() + ", and without / % ; or backslash")
                     .addPropertyNode("id")
                     .addConstraintViolation();
             valid = false;
