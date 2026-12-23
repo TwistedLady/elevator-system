@@ -86,7 +86,8 @@ object CallConsumer {
     for
       seen  <- alreadyProcessed(calls.map(_._2.id).toSet)
       fresh  = calls.filterNot((_, call) => seen(call.id)).distinctBy(_._2.id)
-      lifts <- Future.traverse(fresh.groupMap(_._1)(_._2).toList) { (elevatorName, batch) =>
+      groups = fresh.groupMap(_._1)(_._2).toList.flatMap((name, calls) => calls.grouped(100).map(name -> _))
+      lifts <- Future.traverse(groups) { (elevatorName, batch) =>
                  accept(elevatorName, batch.toList)
                    .flatMap(_ => markProcessed(batch.map(_.id).toSet))
                    .transform(Success(_))

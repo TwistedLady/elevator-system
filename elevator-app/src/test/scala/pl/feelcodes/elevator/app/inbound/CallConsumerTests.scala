@@ -28,6 +28,8 @@ final class CallConsumerTests extends AsyncFunSuite:
     assert(record("x" * 200).isSuccess)
     assert(record("x" * 201).isFailure)
     assert(record(s"a${0.toChar}b").isFailure)
+    val halfEmoji = "\\" + "ud83d"
+    assert(CallConsumer.decode(s"""{"id":"c$halfEmoji","elevatorName":"e1","floor":3}""".getBytes("UTF-8")).isFailure)
     assert(record("").isFailure)
     assert(record("c1", elevator = "e|1").isFailure)
     assert(record("c1", passenger = "a|b").isFailure)
@@ -67,6 +69,17 @@ final class CallConsumerTests extends AsyncFunSuite:
     assert(!result.isCompleted)
     slow.success(())
     recoverToSucceededIf[IllegalStateException](result).map(_ => assert(marked.asScala.toSet == Set("c1", "c3")))
+
+  test("ingest | many calls for one lift go in parts that fit in one message to another node"):
+    val sent = ConcurrentLinkedQueue[List[Call]]()
+    CallConsumer.ingest(
+      (1 to 250).map(i => "e1" -> call(s"c$i")),
+      _ => Future.successful(Set.empty),
+      (_, calls) => { sent.add(calls); Future.unit },
+      _ => Future.unit).map { _ =>
+        assert(sent.asScala.map(_.size).toList == List(100, 100, 50))
+        assert(sent.asScala.toList.flatten.map(_.id) == (1 to 250).map(i => s"c$i"))
+      }
 
   test("ingest | known and repeated ids are dropped and the rest grouped per elevator"):
     val sent = ConcurrentLinkedQueue[(String, List[Call])]()
