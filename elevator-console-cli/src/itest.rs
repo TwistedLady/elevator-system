@@ -108,13 +108,14 @@ pub fn run_itest(
     };
 
     let kube = kubectl_available();
+    let run_secs = total_secs.ceil() as u64 + 1;
     let api_log = if kube {
-        kubectl_logs("elevator-api").unwrap_or_default()
+        kubectl_logs("elevator-api", run_secs).unwrap_or_default()
     } else {
         String::new()
     };
     let app_log = if kube {
-        kubectl_logs("elevator-app")
+        kubectl_logs("elevator-app", run_secs)
     } else {
         None
     };
@@ -257,7 +258,7 @@ fn poll_done(
     done
 }
 
-fn kubectl_logs(dep: &str) -> Option<String> {
+fn kubectl_logs(dep: &str, last_secs: u64) -> Option<String> {
     let out = Command::new("kubectl")
         .args([
             "-n",
@@ -265,6 +266,7 @@ fn kubectl_logs(dep: &str) -> Option<String> {
             "logs",
             &format!("deployment/{dep}"),
             "--tail=12000",
+            &format!("--since={last_secs}s"),
         ])
         .output();
     match out {
