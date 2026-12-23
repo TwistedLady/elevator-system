@@ -93,6 +93,7 @@ services:
     depends_on:
       api:
         condition: service_started
+    restart: on-failure
     environment:
       ELEVATOR_API: "http://api:8080"
     command: ["simulate"]
