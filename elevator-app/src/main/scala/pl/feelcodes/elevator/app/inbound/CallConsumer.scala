@@ -12,7 +12,7 @@ import org.apache.pekko.stream.scaladsl.Flow
 import org.apache.pekko.util.Timeout
 import pl.feelcodes.elevator.app.actors.Coordinator
 import pl.feelcodes.elevator.common.core.domain.{Call, Floor}
-import pl.feelcodes.elevator.common.dto.CallDto
+import pl.feelcodes.elevator.common.dto.{CallDto, Ids}
 import pl.feelcodes.elevator.common.serializable.Json
 
 import scala.concurrent.duration.*
@@ -74,7 +74,8 @@ object CallConsumer {
 
   def decode(value: Array[Byte]): Try[(String, Call)] = Try {
     val dto = Json.decode(value, classOf[CallDto])
-    require(dto.id != null && dto.elevatorName != null, "call without id or elevatorName")
+    val ids = List(dto.id, dto.elevatorName) ++ Option(dto.passengerId)
+    require(ids.forall(Ids.valid), s"id, elevatorName and passengerId ${Ids.Rule}")
     dto.elevatorName -> Call(dto.id, Floor(dto.floor), Option(dto.passengerId))
   }
 

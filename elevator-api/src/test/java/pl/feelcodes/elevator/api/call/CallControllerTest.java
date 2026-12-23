@@ -121,6 +121,20 @@ class CallControllerTest {
     }
 
     @Test
+    void call_with_an_id_the_app_would_skip_is_rejected() {
+        for (String id : List.of("x".repeat(201), "a|b", "")) {
+            client.mutateWith(mockJwt().jwt(jwt -> jwt.subject("rider-3")))
+                    .post().uri("/api/call")
+                    .header("Content-Type", "application/json")
+                    .bodyValue("{\"id\":\"" + id + "\",\"elevatorName\":\"e1\",\"floor\":3}")
+                    .exchange()
+                    .expectStatus().isBadRequest();
+        }
+
+        verifyNoInteractions(callService);
+    }
+
+    @Test
     void call_with_an_invalid_token_is_rejected() {
         when(jwtDecoder.decode("bad-token")).thenReturn(Mono.error(new BadJwtException("bad")));
 

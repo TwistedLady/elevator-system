@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.http.HttpStatus;
+import pl.feelcodes.elevator.common.dto.Ids;
 import reactor.core.publisher.Mono;
 
 /**
@@ -48,6 +49,9 @@ class TokenController {
         }
         if (request == null || request.subject() == null || request.subject().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "subject is required");
+        }
+        if (!Ids.valid(request.subject())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "subject " + Ids.Rule());
         }
         return Mono.fromCallable(() -> {
             String token = tokenService.issue(request.subject());

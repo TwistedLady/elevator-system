@@ -22,6 +22,17 @@ final class CallConsumerTests extends AsyncFunSuite:
     assert(CallConsumer.decode("""{"id":"c1","floor":3}""".getBytes("UTF-8")).isFailure)
     assert(CallConsumer.decode("""{"elevatorName":"e1","floor":3}""".getBytes("UTF-8")).isFailure)
 
+  test("decode | an id the database or an entity cannot hold is a failure, so it is skipped and does not block the topic"):
+    def record(id: String, elevator: String = "e1", passenger: String = null) =
+      CallConsumer.decode(Json.encode(CallDto(id, elevator, 3, passenger)).getBytes("UTF-8"))
+    assert(record("x" * 200).isSuccess)
+    assert(record("x" * 201).isFailure)
+    assert(record(s"a${0.toChar}b").isFailure)
+    assert(record("").isFailure)
+    assert(record("c1", elevator = "e|1").isFailure)
+    assert(record("c1", passenger = "a|b").isFailure)
+    assert(record("c1", passenger = "").isFailure)
+
   test("ingest | ids are marked only after the Coordinator accepted them"):
     val accepted = Promise[Unit]()
     val marked = ConcurrentLinkedQueue[String]()
