@@ -191,7 +191,7 @@ final class ControllerRecoveryTests
       esTestKit.runCommand(Controller.Process(Set(orderAt("o-10", 5))))
       operatorProbe.expectMessageType[Operator.Move]
 
-      esTestKit.runCommand(Controller.DoorClosed(Floor(2))).events shouldBe empty
+      esTestKit.runCommand(Controller.DoorClosed(Floor(0))).events shouldBe empty
       esTestKit.getState().waiting shouldBe true
     }
 
@@ -280,7 +280,7 @@ final class ControllerRecoveryTests
 
     "publish the recovered state, so the live view does not keep an old one" in {
       val published = new java.util.concurrent.ConcurrentLinkedQueue[ElevatorStateDto]()
-      val (esTestKit, _, _, _) = newTestKit(publish = published.add)
+      val (esTestKit, _, _, _) = newTestKit(createTestProbe[SuspendManager.Command]().ref, published.add)
 
       esTestKit.runCommand(Controller.Process(Set(orderAt("o-20", 3))))
       esTestKit.runCommand(Controller.MarkExecuted(ElevatorState(Direction.Up, Motion.Stopped, Floor(3))))
