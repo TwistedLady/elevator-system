@@ -178,6 +178,11 @@ jobs:
             --set api.replicas=1 \
             --wait --timeout 10m
 
+      - name: Wait for every replica (helm --wait accepts replicas - maxUnavailable, so 0 api pods)
+        run: |
+          kubectl -n "${NS}" rollout status deploy/elevator-app --timeout=10m
+          kubectl -n "${NS}" rollout status deploy/elevator-api --timeout=5m
+
       - name: Deployment summary
         if: ${{ !cancelled() }}
         run: kubectl get pods -n "${NS}" -o wide
