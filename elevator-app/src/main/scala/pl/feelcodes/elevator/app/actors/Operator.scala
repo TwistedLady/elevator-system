@@ -9,7 +9,7 @@ import pl.feelcodes.elevator.common.protocol.OperatorProtocol
 object Operator:
   export OperatorProtocol.*
 
-  type PublishMove = (String, ElevatorState) => Unit
+  type PublishMove = (String, ElevatorState, ElevatorState) => Unit
   type BuildElevator = (String, ElevatorState) => Elevator
 
   val TypeKey: EntityTypeKey[Command] = EntityTypeKey[Command]("Operator")
@@ -21,7 +21,7 @@ object Operator:
         case Move(elevatorName, state, command) =>
           val moved = buildElevator(elevatorName, state).move(command)
           val newState = ElevatorState(moved.direction(), moved.motion(), moved.floor())
-          publishMove(elevatorName, newState)
+          publishMove(elevatorName, state, newState)
           if newState.floor.num != state.floor.num then
             context.log.info(s" [$elevatorName] ${state.floor.num} >>> ${newState.floor.num}")
           Behaviors.same

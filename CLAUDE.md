@@ -63,14 +63,12 @@ Every session is an isolated **developer**: **one session = one branch = one dir
   start rebuilds the full per-elevator view — a fanout, so each api replica sees all elevators. The
   group id is per-pod (`elevator-api-monitor-<POD_NAME>`) so replicas don't split partitions and
   empty groups don't leak.
-- **Huge sims bloat the journal** → slow recovery → "Kafka stream failed", app stops consuming. Wipe
-  + reseed to recover (`docker compose … down -v`, then `--profile seed`). Both the demo compose and
+- **Huge sims bloat the journal** → slow recovery. Wipe + reseed to
+  recover (`docker compose … down -v`, then `--profile seed`). Both the demo compose and
   the kind chart put Kafka + Postgres on volumes, so a plain restart keeps the feed and the journal.
 - **`DefaultScalaModule` is registered in the pure-Java api** and a custom `ObjectMapper` bean
   overrides Boot's auto-config. Leftover — safe to remove.
 - **Rust console has unit tests** (`cargo test`, run by CI). Keep it that way: add a test alongside
   new pure Rust functions.
-- **Auth signing key is in-process** — multiple `api` replicas reject each other's JWTs; mount a
-  fixed key as a Secret before scaling past one replica ([README.md](README.md#auth)).
 - **Docs drift.** Re-verify docs after a refactor — code is the source of truth. The docs are one
   file: [`README.md`](README.md).

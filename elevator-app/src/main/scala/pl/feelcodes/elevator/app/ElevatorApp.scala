@@ -3,8 +3,10 @@ package pl.feelcodes.elevator.app
 import com.typesafe.config.{ConfigFactory, ConfigValueFactory}
 import org.apache.pekko.actor.typed.{ActorSystem, DispatcherSelector}
 import org.apache.pekko.actor.typed.scaladsl.Behaviors
+import org.apache.pekko.cluster.sharding.typed.ClusterShardingSettings
 import org.apache.pekko.cluster.sharding.typed.scaladsl.{ClusterSharding, Entity}
 import org.apache.pekko.cluster.typed.{ClusterSingleton, SingletonActor}
+import org.apache.pekko.cluster.Cluster as ClassicCluster
 import org.apache.pekko.management.cluster.bootstrap.ClusterBootstrap
 import org.apache.pekko.management.scaladsl.PekkoManagement
 import pl.feelcodes.elevator.app.actors.*
@@ -50,6 +52,10 @@ object ElevatorApp extends App {
         val suspendManager = ClusterSingleton(ctx.system)
           .init(SingletonActor(SuspendManager(), "SuspendManager"))
 
+        val rememberEntities = ClusterShardingSettings(ctx.system)
+          .withRememberEntities(true)
+          .withRememberEntitiesStoreMode(ClusterShardingSettings.RememberEntitiesStoreModeEventSourced)
+
         val engineMode = new EngineMode(ctx.system.settings.config.getString("elevator.engine"))
         val enginePath = Path.of(ctx.system.settings.config.getString("elevator.engine-file"))
         ctx.system.scheduler.scheduleWithFixedDelay(0.seconds, 5.seconds) { () =>
@@ -66,7 +72,7 @@ object ElevatorApp extends App {
 
         sharding.init(Entity(Operator.TypeKey) { _ =>
           val publishMove: Operator.PublishMove =
-            (name, state) => controllerProvider(name) ! Controller.MarkExecuted(state)
+            (name, from, moved) => controllerProvider(name) ! Controller.MarkExecuted(moved, Some(from))
           Operator(publishMove, buildElevator)
         }.withEntityProps(DispatcherSelector.fromConfig("elevator-blocking-dispatcher")))
         sharding.init(Entity(Doorman.TypeKey) { _ =>
@@ -76,8 +82,8 @@ object ElevatorApp extends App {
           Doorman(publishDoor, doorDwell)
         })
         sharding.init(Entity(Controller.TypeKey) { e =>
-          Controller(e.entityId, operatorProvider, managerProvider, suspendManager, doormanProvider, publishers.elevator.publish)
-        })
+          Controller(e.entityId, operatorProvider, managerProvider, suspendManager, doormanProvider, publishers.elevator.publish, doorDwell + 5.seconds)
+        }.withSettings(rememberEntities))
         sharding.init(Entity(Manager.TypeKey) { e =>
           Manager(e.entityId, coordinatorProvider, controllerProvider, passengerManagerProvider, publishers.order.publish)
         })
@@ -89,8 +95,10 @@ object ElevatorApp extends App {
         })
 
         val dedup = CallDedup(ctx.system.settings.config)
-        CallConsumer.run(ctx.system, coordinatorProvider, dedup)
-        BoardConsumer.run(ctx.system, doormanProvider)
+        ClassicCluster(ctx.system).registerOnMemberUp {
+          CallConsumer.run(ctx.system, coordinatorProvider, dedup)
+          BoardConsumer.run(ctx.system, doormanProvider)
+        }
 
         ElevatorStateProjection.init(ctx.system)
         OrderStatusProjection.init(ctx.system)

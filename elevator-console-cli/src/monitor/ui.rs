@@ -329,7 +329,7 @@ fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
 
 fn waiting_line(app: &App) -> Line<'static> {
     if !app.health.reachable {
-        Line::from("⏳  waiting for backend — elevator-api unreachable on :8080".yellow())
+        Line::from("⏳  waiting for backend — elevator-api unreachable (see --api)".yellow())
     } else {
         Line::from("waiting for elevator state…".dim())
     }

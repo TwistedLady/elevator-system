@@ -1,7 +1,7 @@
 # One Helm release = the whole system on a kind cluster. Local build push=false, so Skaffold loads
-# images straight into kind's containerd (no `kind load`, no registry). app/api/console-web build from
-# the repo-root context; console-cli from its own dir (bundles the CA Terraform wrote — `terraform
-# apply` first). values-dev.yaml trims to single-node (api:1, BI off); profiles: `-p bi` adds Spark BI,
+# images straight into kind's containerd (no `kind load`, no registry). All four images build from the
+# repo-root context; console-cli bundles the CA Terraform wrote, so run `terraform apply` first.
+# values-dev.yaml trims to single-node (api:1, BI off); profiles: `-p bi` adds Spark BI,
 # `-p full` is the production-shaped api:2 + BI (needs >1 node's CPU).
 apiVersion: skaffold/v4beta11
 kind: Config
@@ -26,15 +26,17 @@ build:
       docker:
         dockerfile: elevator-console-web/Dockerfile
     - image: elevator-console-cli
-      context: elevator-console-cli
+      context: .
       docker:
-        dockerfile: Dockerfile
+        dockerfile: elevator-console-cli/Dockerfile
 
 manifests:
   helm:
     releases:
       - name: elevator
         chartPath: charts/elevator
+        namespace: elevator
+        createNamespace: true
         valuesFiles:
           - charts/elevator/values-dev.yaml
         setValueTemplates:
@@ -47,15 +49,10 @@ manifests:
 deploy:
   helm: {}
 
-portForward:
-  - resourceType: service
-    resourceName: elevator-api
-    port: 8080
-    localPort: 8080
-  - resourceType: service
-    resourceName: elevator-console-web
-    port: 80
-    localPort: 8081
+# No portForward block on purpose. Terraform's kind node already publishes the two NodePorts on the
+# host (30080 -> 48080, 30081 -> 48081), so a forward on the same ports cannot bind and Skaffold
+# silently shifts it to some other port — which reads as the api having moved. `curl localhost:48080`
+# works whenever the cluster is up, with or without Skaffold running.
 
 profiles:
   - name: bi

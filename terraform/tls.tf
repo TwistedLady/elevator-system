@@ -27,7 +27,7 @@ resource "tls_cert_request" "server" {
   subject {
     common_name = "elevator-api"
   }
-  dns_names    = ["localhost", "elevator-api", "elevator-api.default.svc.cluster.local"]
+  dns_names    = ["localhost", "elevator-api", "elevator-api.${var.namespace}.svc.cluster.local"]
   ip_addresses = ["127.0.0.1"]
 }
 
@@ -89,7 +89,8 @@ data "local_file" "keystore" {
 
 resource "kubernetes_secret" "api_tls" {
   metadata {
-    name = "elevator-api-tls"
+    name      = "elevator-api-tls"
+    namespace = kubernetes_namespace.system.metadata[0].name
   }
   binary_data = {
     "keystore.p12" = data.local_file.keystore.content_base64

@@ -1,5 +1,8 @@
 # The kind cluster (replaces kind-calico-up.sh steps 1-2 + scripts/kind-calico.yaml).
 # disableDefaultCNI => no kindnet; Calico is installed below so NetworkPolicy is ENFORCED.
+#
+# Host ports 48080-48081. These mappings are fixed when the node container is created, so changing
+# them recreates the cluster.
 resource "kind_cluster" "elevator" {
   name           = var.cluster_name
   wait_for_ready = true
@@ -17,11 +20,11 @@ resource "kind_cluster" "elevator" {
       role = "control-plane"
       extra_port_mappings {
         container_port = 30080
-        host_port      = 8080
+        host_port      = 48080
       }
       extra_port_mappings {
         container_port = 30081
-        host_port      = 8081
+        host_port      = 48081
       }
     }
   }
@@ -50,8 +53,8 @@ resource "helm_release" "calico" {
   version          = var.calico_version
   namespace        = "tigera-operator"
   create_namespace = true
-  wait    = true
-  timeout = 300
+  wait             = true
+  timeout          = 300
 
   values = [yamlencode({
     installation = {
@@ -65,4 +68,14 @@ resource "helm_release" "calico" {
   })]
 
   depends_on = [kind_cluster.elevator]
+}
+
+# Every system gets its own namespace — the secrets below and the Helm release both land here, never
+# in `default`. Deleting it also deletes these secrets: run `terraform apply` before the next deploy.
+# Terraform runs before Skaffold, so this must exist here rather than only in the chart.
+resource "kubernetes_namespace" "system" {
+  metadata {
+    name = var.namespace
+  }
+  depends_on = [helm_release.calico]
 }

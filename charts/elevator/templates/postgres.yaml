@@ -36,6 +36,7 @@ spec:
       containers:
         - name: postgres
           image: {{ .Values.global.images.postgres }}
+          args: ["-c", "idle_in_transaction_session_timeout=30s", "-c", "tcp_keepalives_idle=15", "-c", "tcp_keepalives_interval=5", "-c", "tcp_keepalives_count=3"]
           ports:
             - containerPort: 5432
           env:
@@ -55,11 +56,14 @@ spec:
               command: ["pg_isready", "-U", {{ .Values.global.postgres.user | quote }}, "-d", {{ .Values.global.postgres.database | quote }}]
             initialDelaySeconds: 5
             periodSeconds: 10
+            timeoutSeconds: 5
           livenessProbe:
             exec:
               command: ["pg_isready", "-U", {{ .Values.global.postgres.user | quote }}, "-d", {{ .Values.global.postgres.database | quote }}]
             initialDelaySeconds: 15
             periodSeconds: 20
+            timeoutSeconds: 10
+            failureThreshold: 6
       volumes:
         - name: init
           configMap:

@@ -19,6 +19,7 @@ object CoordinatorRecoveryTests {
         |  allow-java-serialization = off
         |  serialization-bindings {
         |    "pl.feelcodes.elevator.common.protocol.CoordinatorProtocol$Command" = jackson-cbor
+        |    "pl.feelcodes.elevator.app.actors.Coordinator$Accepted"             = jackson-cbor
         |    "pl.feelcodes.elevator.common.events.CoordinatorEvents$Event"       = jackson-cbor
         |    "pl.feelcodes.elevator.common.logic.CoordinatorLogic$State"         = jackson-cbor
         |    "pl.feelcodes.elevator.common.protocol.ManagerProtocol$Command"     = jackson-cbor
@@ -68,6 +69,17 @@ final class CoordinatorRecoveryTests
 
       val forwarded = managerProbe.expectMessageType[Manager.Combine]
       forwarded.calls shouldBe List(Call("c1", Floor(3)), Call("c2", Floor(3)), Call("c3", Floor(5)))
+    }
+
+    "acknowledge accepted calls only once they are persisted" in {
+      val esTestKit = newTestKit()
+
+      val r = esTestKit.runCommand[Coordinator.Accepted](
+        Coordinator.Accept(List(Call("c1", Floor(3)), Call("c2", Floor(5))), _))
+
+      r.reply shouldBe Coordinator.Accepted(2)
+      r.events shouldBe List(CoordinatorEvents.CallReceived("c1", 3), CoordinatorEvents.CallReceived("c2", 5))
+      managerProbe.expectMessageType[Manager.Combine].calls should have size 2
     }
 
     "route an identified passenger's call through the PassengerManager, not the Manager" in {

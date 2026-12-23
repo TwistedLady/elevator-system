@@ -1,4 +1,4 @@
-# Full-system defaults (api:2, app:2, web+BI+seed on); Skaffold layers values-dev.yaml for single-node kind.
+# Full-system defaults (api:2, app:2, web+BI on, simulate+seed off); Skaffold layers values-dev.yaml for single-node kind.
 # global.* auto-propagates to every subchart. Passwords are demo-only — use a Secret in prod.
 global:
   images:
@@ -11,7 +11,8 @@ global:
     postgres: postgres:17
     pullPolicy: IfNotPresent
   imagePullSecret: ghcr-pull
-  nodeCidr: "172.20.0.0/16"
+  # kind docker network (`docker network inspect kind`); NodePort ingress is SNAT'd to the node IP.
+  nodeCidr: "172.18.0.0/16"
   kafka:
     storage: "2Gi"
     bootstrap: "kafka:9092"
@@ -34,6 +35,11 @@ app:
 api:
   replicas: 2
   tlsSecret: elevator-api-tls
+  auth:
+    existingSecret: ""
+    clientSecret: ""
+  simulate:
+    enabled: false
   serviceType: NodePort
   nodePort: 30080
 
@@ -56,6 +62,5 @@ bi:
   parquetHostPath: "/mnt/elevator-bi-parquet"
 
 seed:
-  enabled: true
-  count: 300
+  enabled: false
   apiUrl: "https://elevator-api:8080"

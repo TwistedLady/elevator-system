@@ -1,6 +1,6 @@
 name: Release & Deploy
 
-# A version tag (v*.*.*) is the ONLY trigger that publishes images + deploys; main just runs ci.yml.
+# Only a version tag (v*.*.*) or a manual run publishes images + deploys; main just runs ci.yml.
 # The cluster (kind/Calico/secrets) is provisioned separately by `terraform apply`.
 on:
   push:
@@ -131,6 +131,9 @@ jobs:
     env:
       OWNER: ${{ needs.publish.outputs.owner }}
       TAG: ${{ needs.publish.outputs.tag }}
+      # Everything lands in `elevator`, never `default` — Terraform writes elevator-api-tls there and
+      # secrets are namespaced, so a release in `default` starts without its TLS keystore.
+      NS: elevator
     steps:
       - uses: actions/checkout@v4
         with:
@@ -149,10 +152,11 @@ jobs:
         # on the runner host with "failed to detect containerd snapshotter".
         run: |
           kubectl create secret docker-registry ghcr-pull \
+            --namespace "${NS}" \
             --docker-server=ghcr.io \
             --docker-username="${{ github.actor }}" \
             --docker-password="${{ secrets.GITHUB_TOKEN }}" \
-            --dry-run=client -o yaml | kubectl apply -f -
+            --dry-run=client -o yaml | kubectl apply -n "${NS}" -f -
 
       - name: Install Helm
         uses: azure/setup-helm@v4
@@ -162,14 +166,23 @@ jobs:
       - name: Deploy with Helm (pin images to this commit)
         run: |
           helm upgrade --install elevator charts/elevator \
-            --namespace default \
+            --namespace "${NS}" --create-namespace \
             --set global.images.app="ghcr.io/${OWNER}/elevator-app:${TAG}" \
             --set global.images.api="ghcr.io/${OWNER}/elevator-api:${TAG}" \
             --set global.images.consoleWeb="ghcr.io/${OWNER}/elevator-console-web:${TAG}" \
+            --set global.images.consoleCli="ghcr.io/${OWNER}/elevator-console-cli:${TAG}" \
+            --set global.images.bi="ghcr.io/${OWNER}/elevator-bi:${TAG}" \
             --set bi.enabled=false \
             --set seed.enabled=false \
+            --set api.simulate.enabled=true \
+            --set api.replicas=1 \
             --wait --timeout 10m
+
+      - name: Wait for every replica (helm --wait accepts replicas - maxUnavailable, so 0 api pods)
+        run: |
+          kubectl -n "${NS}" rollout status deploy/elevator-app --timeout=10m
+          kubectl -n "${NS}" rollout status deploy/elevator-api --timeout=5m
 
       - name: Deployment summary
         if: ${{ !cancelled() }}
-        run: kubectl get pods -o wide
+        run: kubectl get pods -n "${NS}" -o wide

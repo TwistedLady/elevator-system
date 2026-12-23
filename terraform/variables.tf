@@ -36,3 +36,9 @@ variable "tls_build_dir" {
   # PEMs (null_resource.keystore's triggers) are unchanged, and the data source read then fails.
   default = "/var/tmp/elevator-tls"
 }
+
+variable "namespace" {
+  description = "Namespace holding the whole system. Every system gets its own; nothing lives in `default`."
+  type        = string
+  default     = "elevator"
+}

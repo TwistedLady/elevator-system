@@ -3,7 +3,8 @@
 # token. A missing secret is tolerated, but creating it keeps pods from warning.
 resource "kubernetes_secret" "ghcr_pull" {
   metadata {
-    name = "ghcr-pull"
+    name      = "ghcr-pull"
+    namespace = kubernetes_namespace.system.metadata[0].name
   }
   type = "kubernetes.io/dockerconfigjson"
   data = {

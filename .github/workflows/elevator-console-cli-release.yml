@@ -48,7 +48,8 @@ jobs:
         run: |
           dir="${GITHUB_REF_NAME:-elevator-console-cli-vdev}-x86_64-linux"
           mkdir -p "dist/${dir}"
-          cp target/release/elevator-console-cli README.md LICENSE "dist/${dir}/"
+          cp target/release/elevator-console-cli LICENSE "dist/${dir}/"
+          cp ../README.md "dist/${dir}/"
           tar -C dist -czf "dist/${dir}.tar.gz" "${dir}"
           cd dist && sha256sum "${dir}.tar.gz" > "${dir}.tar.gz.sha256"
 
@@ -79,7 +80,7 @@ jobs:
       - name: Build & push image
         uses: docker/build-push-action@v6
         with:
-          context: elevator-console-cli
+          context: .
           file: elevator-console-cli/Dockerfile
           push: true
           tags: |

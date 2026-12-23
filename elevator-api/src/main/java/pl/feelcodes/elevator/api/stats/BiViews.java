@@ -56,12 +56,13 @@ final class BiViews {
                     + "       quantile_cont(processingSeconds, 0.5), quantile_cont(processingSeconds, 0.95) "
                     + "FROM v_call",
 
-            // One served window per (passenger, order) on a lift, from CALL rows.
+            // One served window per passenger and order incarnation on a lift, from CALL rows.
             "CREATE VIEW v_served_window AS "
-                    + "SELECT DISTINCT passenger_id, order_id, elevator_name, "
-                    + "       served_from AS window_start, served_to AS window_end "
+                    + "SELECT passenger_id, order_id, elevator_name, "
+                    + "       min(served_from) AS window_start, served_to AS window_end "
                     + "FROM facts "
-                    + "WHERE grain = 'CALL' AND passenger_id IS NOT NULL AND order_id IS NOT NULL",
+                    + "WHERE grain = 'CALL' AND passenger_id IS NOT NULL AND order_id IS NOT NULL "
+                    + "GROUP BY passenger_id, order_id, elevator_name, served_to",
 
             // Passenger double-bookings: same passenger, two lifts, windows overlapping in
             // time. Each unordered pair once (order_a < order_b); open windows run forever.

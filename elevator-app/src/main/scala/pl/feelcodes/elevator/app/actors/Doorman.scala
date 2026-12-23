@@ -33,6 +33,9 @@ object Doorman:
               timers.startSingleTimer(timerKey(elevatorName, floor), BoardTimeout(elevatorName, floor), boardTimeout)
               context.log.info(s" [$elevatorName] door @ ${floor.num} open — waiting for boarding")
               boarding(elevatorName, floor)
+            case BoardTimeout(elevatorName, floor) =>
+              publishDoor(elevatorName, floor, DoorState.Closed)
+              Behaviors.same
             case _ =>
               Behaviors.same
         }
