@@ -70,8 +70,8 @@ resource "helm_release" "calico" {
   depends_on = [kind_cluster.elevator]
 }
 
-# Every system gets its own namespace — the secrets below and the Helm release both land here, so
-# `kubectl delete ns elevator` is a complete teardown and nothing of ours is ever in `default`.
+# Every system gets its own namespace — the secrets below and the Helm release both land here, never
+# in `default`. Deleting it also deletes these secrets: run `terraform apply` before the next deploy.
 # Terraform runs before Skaffold, so this must exist here rather than only in the chart.
 resource "kubernetes_namespace" "system" {
   metadata {
