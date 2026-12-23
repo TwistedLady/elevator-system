@@ -11,6 +11,6 @@ object ControllerProtocol:
   final case class DoorClosed(floor: Floor) extends Command
   case object DoorDeadline extends Command
   case object MoveDeadline extends Command
-  final case class MoveDecision(allowed: Boolean) extends Command
-  case object MoveRetry extends Command
+  final case class MoveDecision(allowed: Boolean, ask: Long) extends Command
+  final case class MoveRetry(ask: Long) extends Command
   case object RevealSuspended extends Command

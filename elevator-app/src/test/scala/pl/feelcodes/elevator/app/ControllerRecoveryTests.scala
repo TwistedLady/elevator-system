@@ -7,7 +7,7 @@ import org.apache.pekko.cluster.sharding.typed.testkit.scaladsl.TestEntityRef
 import org.apache.pekko.persistence.testkit.scaladsl.EventSourcedBehaviorTestKit
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpecLike
-import org.apache.pekko.actor.testkit.typed.scaladsl.ScalaTestWithActorTestKit
+import org.apache.pekko.actor.testkit.typed.scaladsl.{FishingOutcomes, ScalaTestWithActorTestKit}
 import org.apache.pekko.actor.typed.ActorRef
 import pl.feelcodes.elevator.app.actors.{Controller, Doorman, Manager, Operator, SuspendManager}
 import pl.feelcodes.elevator.common.core.domain.*
@@ -243,6 +243,27 @@ final class ControllerRecoveryTests
       operatorProbe.expectNoMessage(300.millis)
     }
 
+    "wait for the answer to its newest question, also when an older one times out" in {
+      val gate = createTestProbe[SuspendManager.Command]()
+      val (esTestKit, operatorProbe, _, doormanProbe) = newTestKit(gate.ref)
+
+      esTestKit.runCommand(Controller.Process(Set(orderAt("o-22", 1), orderAt("o-23", 7))))
+      gate.expectMessageType[SuspendManager.MayMove]
+      esTestKit.restart()
+      gate.expectMessageType[SuspendManager.MayMove]
+      esTestKit.runCommand(Controller.MarkExecuted(ElevatorState(Direction.Up, Motion.Moving, Floor(1))))
+      gate.expectMessage(SuspendManager.Arrived("lift-a", Floor(1)))
+      doormanProbe.fishForMessage(3.seconds)(m => if m.isInstanceOf[Doorman.Serve] then FishingOutcomes.complete else FishingOutcomes.continue)
+      esTestKit.runCommand(Controller.DoorClosed(Floor(1)))
+      val newest = gate.expectMessageType[SuspendManager.MayMove]
+
+      esTestKit.runCommand(Controller.MoveRetry(ask = 1)).events shouldBe empty
+      gate.expectNoMessage(300.millis)
+
+      newest.replyTo ! SuspendManager.Decision(true)
+      operatorProbe.expectMessageType[Operator.Move].command shouldBe Command.Go(Direction.Up)
+    }
+
     "not move while the door is open" in {
       val gate = createTestProbe[SuspendManager.Command]()
       val (esTestKit, operatorProbe, _, doormanProbe) = newTestKit(gate.ref)
@@ -280,7 +301,7 @@ final class ControllerRecoveryTests
       esTestKit.restart()
       eventually(published.asScala.lastOption.map(_.suspended) shouldBe Some(true))
 
-      esTestKit.runCommand(Controller.MoveDecision(true)).events should contain(Controller.WaitingSet(false))
+      esTestKit.runCommand(Controller.MoveDecision(true, ask = 1)).events should contain(Controller.WaitingSet(false))
       published.asScala.last.suspended shouldBe false
     }
 
@@ -312,7 +333,7 @@ final class ControllerRecoveryTests
       esTestKit.runCommand(Controller.ChooseNext(Set(order)))
       esTestKit.getState().waiting shouldBe true
 
-      esTestKit.runCommand(Controller.MoveRetry).events should contain(Controller.WaitingSet(false))
+      esTestKit.runCommand(Controller.MoveRetry(ask = 1)).events should contain(Controller.WaitingSet(false))
     }
   }
 }

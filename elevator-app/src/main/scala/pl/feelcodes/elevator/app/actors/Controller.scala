@@ -38,11 +38,15 @@ object Controller:
       given Timeout = SuspendDwell.duration + 2.seconds
       val SuspendRevealDelay = 500.millis
 
+      var lastAsk = 0L
+
       def requestMove(s: State): Unit =
+        lastAsk += 1
+        val ask = lastAsk
         timers.startSingleTimer("suspend-reveal", RevealSuspended, SuspendRevealDelay)
         context.ask(suspendManager, SuspendManager.MayMove(s.elevatorName, s.elevatorState, _)) {
-          case Success(SuspendManager.Decision(allowed)) => MoveDecision(allowed)
-          case Failure(_)                                => MoveRetry
+          case Success(SuspendManager.Decision(allowed)) => MoveDecision(allowed, ask)
+          case Failure(_)                                => MoveRetry(ask)
         }
 
       def doorOpen: Boolean = timers.isTimerActive("door-deadline")
@@ -50,8 +54,8 @@ object Controller:
       def awaitsMove(s: State, from: Option[ElevatorState]): Boolean =
         s.waiting && !doorOpen && from.forall(_ == s.elevatorState)
 
-      def awaitsDecision(s: State): Boolean =
-        s.waiting && !doorOpen && !timers.isTimerActive("move-deadline")
+      def awaitsDecision(s: State, ask: Long = lastAsk): Boolean =
+        s.waiting && ask == lastAsk && !doorOpen && !timers.isTimerActive("move-deadline")
 
       def release(): EffectBuilder[Event, State] =
         timers.cancel("door-deadline")
@@ -112,10 +116,13 @@ object Controller:
             case RevealSuspended =>
               Effect.none.thenRun(s => if awaitsDecision(s) then publishHeld(s))
 
-            case MoveDecision(_) | MoveRetry if !awaitsDecision(state) =>
+            case MoveDecision(_, ask) if !awaitsDecision(state, ask) =>
               Effect.none
 
-            case MoveDecision(allowed) =>
+            case MoveRetry(ask) if !awaitsDecision(state, ask) =>
+              Effect.none
+
+            case MoveDecision(allowed, _) =>
               timers.cancel("suspend-reveal")
               if allowed then
                 ControllerLogic.nextCommand(state, state.orders) match
@@ -130,7 +137,7 @@ object Controller:
             case MoveDeadline =>
               Effect.none.thenRun(s => if s.waiting then requestMove(s))
 
-            case MoveRetry =>
+            case MoveRetry(_) =>
               timers.cancel("suspend-reveal")
               Effect.persist(WaitingSet(false)).thenRun(s => context.self ! ChooseNext(s.orders))
         ,
