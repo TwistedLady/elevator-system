@@ -42,8 +42,8 @@ object OrderStatusProjection {
       |ON CONFLICT (order_id, created_seq_nr) DO NOTHING""".stripMargin
 
   private val AttachCallsSql =
-    """INSERT INTO order_history_call (call_id, order_id, created_seq_nr)
-      |SELECT c.call_id, h.order_id, h.created_seq_nr
+    """INSERT INTO order_history_call (call_id, order_id, created_seq_nr, attached_at)
+      |SELECT c.call_id, h.order_id, h.created_seq_nr, $4
       |FROM unnest($3::text[]) AS c(call_id)
       |CROSS JOIN (
       |  SELECT order_id, max(created_seq_nr) AS created_seq_nr
@@ -106,11 +106,11 @@ object OrderStatusProjection {
         Vector(
           Write(UpsertCreatedSql, Vector(orderId, elevatorName, Int.box(floor), at)),
           Write(InsertIncarnationSql, Vector(orderId, seq, elevatorName, Int.box(floor), at)),
-          Write(AttachCallsSql, Vector(orderId, seq, callIds.toArray))
+          Write(AttachCallsSql, Vector(orderId, seq, callIds.toArray, at))
         )
 
       case ManagerEvents.OrderExtended(orderId, callIds, _, _) =>
-        Vector(Write(AttachCallsSql, Vector(orderId, seq, callIds.toArray)))
+        Vector(Write(AttachCallsSql, Vector(orderId, seq, callIds.toArray, at)))
 
       case ManagerEvents.OrderDone(orderId) =>
         Vector(

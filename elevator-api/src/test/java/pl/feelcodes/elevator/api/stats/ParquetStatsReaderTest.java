@@ -195,6 +195,17 @@ class ParquetStatsReaderTest {
     }
 
     @Test
+    void twoCallsOfOnePassengerInOneOrderAreOneConflict(@TempDir Path dir) throws Exception {
+        writeFacts(dir, String.join(",",
+                call("e1", "o1", "c1", "alice", "10:00:00", "10:00:06"),
+                call("e1", "o1", "c2", "alice", "10:00:01", "10:00:06"),
+                call("e2", "o3", "c3", "alice", "10:00:02", "10:00:04")));
+        ParquetStatsReader reader = new ParquetStatsReader(dir.toString());
+
+        assertThat(reader.conflicts().collectList().block()).hasSize(1);
+    }
+
+    @Test
     void unfinishedOrderConflictsOnlyWithRidesThatEndAfterItStarts(@TempDir Path dir) throws Exception {
         writeFacts(dir, String.join(",",
                 call("e1", "o1", "c1", "alice", "10:00:00", null),

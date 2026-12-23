@@ -9,14 +9,14 @@ package pl.feelcodes.elevator.bi
   *   - ORDER:    one row per order incarnation (a lift's leg of service; the order id
   *     recycles per lift + floor) with its lifecycle timing and service duration.
   *   - CALL:     one row per passenger call, with its own received->done timing AND the
-  *     served window (served_from/served_to) of the incarnation that served it, so
-  *     per-passenger conflict detection needs only CALL rows.
+  *     served window: served_from = when it joined its order incarnation, served_to =
+  *     when that was done, so per-passenger conflict detection needs only CALL rows.
   *
   * Columns are a nullable superset across grains (activity/OBT style); the api's views
   * filter by `grain` and compute served counts, call latency and passenger conflicts.
   */
 
-import org.apache.spark.sql.functions.{coalesce, col, lit}
+import org.apache.spark.sql.functions.{coalesce, col, greatest, lit, when}
 import org.apache.spark.sql.{Column, DataFrame, Dataset, SparkSession}
 
 object FactTable {
@@ -69,7 +69,8 @@ object FactTable {
     val servedBy = orderCalls.select(
       col("call_id"),
       col("order_id").as("sb_order_id"),
-      col("created_seq_nr").as("sb_seq_nr"))
+      col("created_seq_nr").as("sb_seq_nr"),
+      col("attached_at").cast("timestamp").as("sb_from"))
 
     val callRows = callStatus
       .join(calls.select(col("call_id"), col("passenger_id")).dropDuplicates("call_id"), Seq("call_id"), "left")
@@ -88,7 +89,7 @@ object FactTable {
         callStatus("created_at").cast("timestamp"),
         callStatus("done_at").cast("timestamp"),
         secondsBetween(callStatus("created_at"), callStatus("done_at")).as("processing_seconds"),
-        col("ow_from").as("served_from"),
+        when(col("ow_from").isNotNull, greatest(col("ow_from"), col("sb_from"))).as("served_from"),
         col("ow_to").as("served_to"))
 
     elevatorRows.unionByName(orderRows).unionByName(callRows)

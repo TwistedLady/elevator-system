@@ -33,10 +33,10 @@ class FactTableSpec extends AnyFunSuite with BeforeAndAfterAll {
     val s = spark; import s.implicits._
     rows.toSeq.toDF("order_id", "created_seq_nr", "elevator_name", "floor", "status", "created_at", "done_at")
   }
-  // call_id, order_id, created_seq_nr
-  private def orderCalls(rows: (String, String, Long)*): DataFrame = {
+  // call_id, order_id, created_seq_nr, attached_at
+  private def orderCalls(rows: (String, String, Long, Timestamp)*): DataFrame = {
     val s = spark; import s.implicits._
-    rows.toSeq.toDF("call_id", "order_id", "created_seq_nr")
+    rows.toSeq.toDF("call_id", "order_id", "created_seq_nr", "attached_at")
   }
   // call_id, elevator_name, floor, order_id, status, created_at, done_at
   private def callStatus(rows: (String, String, Int, String, String, Timestamp, Timestamp)*): DataFrame = {
@@ -57,7 +57,7 @@ class FactTableSpec extends AnyFunSuite with BeforeAndAfterAll {
     val rows = build(
       mileage("e1" -> 12L),
       orderHistory(("o1", 1L, "e1", 3, "DONE", ts("2026-07-10 10:00:00"), ts("2026-07-10 10:00:04"))),
-      orderCalls(("c1", "o1", 1L)),
+      orderCalls(("c1", "o1", 1L, ts("2026-07-10 10:00:00"))),
       callStatus(("c1", "e1", 3, "o1", "DONE", ts("2026-07-10 10:00:00"), ts("2026-07-10 10:00:02.5"))),
       calls("c1" -> "alice"))
 
@@ -80,13 +80,28 @@ class FactTableSpec extends AnyFunSuite with BeforeAndAfterAll {
     val rows = build(
       mileage("e1" -> 0L),
       orderHistory(("o1", 1L, "e1", 5, "DONE", ts("2026-07-10 10:00:00"), ts("2026-07-10 10:00:09"))),
-      orderCalls(("c1", "o1", 1L)),
+      orderCalls(("c1", "o1", 1L, ts("2026-07-10 10:00:00"))),
       callStatus(("c1", "e1", 5, "o1", "DONE", ts("2026-07-10 10:00:01"), ts("2026-07-10 10:00:09"))),
       calls("c1" -> "bob"))
 
     val call = rows.find(_.getAs[String]("grain") == "CALL").get
     assert(call.getAs[Timestamp]("served_from") === ts("2026-07-10 10:00:00")) // order created
     assert(call.getAs[Timestamp]("served_to") === ts("2026-07-10 10:00:09"))   // order done
+  }
+
+  test("a call that joins an open order is served from the moment it joined, not from the order's start") {
+    val rows = build(
+      mileage("e2" -> 0L),
+      orderHistory(("o2", 1L, "e2", 5, "DONE", ts("2026-07-10 10:00:01"), ts("2026-07-10 10:00:20"))),
+      orderCalls(("bob-1", "o2", 1L, ts("2026-07-10 10:00:01")), ("alice-2", "o2", 1L, ts("2026-07-10 10:00:10"))),
+      callStatus(
+        ("bob-1", "e2", 5, "o2", "DONE", ts("2026-07-10 10:00:01"), ts("2026-07-10 10:00:20")),
+        ("alice-2", "e2", 5, "o2", "DONE", ts("2026-07-10 10:00:00"), ts("2026-07-10 10:00:20"))),
+      calls("bob-1" -> "bob", "alice-2" -> "alice"))
+
+    val from = rows.filter(_.getAs[String]("grain") == "CALL")
+      .map(r => r.getAs[String]("call_id") -> r.getAs[Timestamp]("served_from")).toMap
+    assert(from === Map("bob-1" -> ts("2026-07-10 10:00:01"), "alice-2" -> ts("2026-07-10 10:00:10")))
   }
 
   test("a frozen call (no order) and an anonymous call still produce CALL rows with nulls") {
@@ -144,7 +159,7 @@ class FactTableSpec extends AnyFunSuite with BeforeAndAfterAll {
       orderHistory(
         ("o1", 1L, "e1", 3, "DONE", ts("2026-07-10 10:00:00"), ts("2026-07-10 10:00:04")),
         ("o1", 3L, "e1", 3, "DONE", ts("2026-07-10 11:00:00"), ts("2026-07-10 11:00:05"))),
-      orderCalls(("c1", "o1", 1L), ("c2", "o1", 3L)),
+      orderCalls(("c1", "o1", 1L, ts("2026-07-10 10:00:00")), ("c2", "o1", 3L, ts("2026-07-10 11:00:00"))),
       callStatus(
         ("c1", "e1", 3, "o1", "DONE", ts("2026-07-10 10:00:00"), ts("2026-07-10 10:00:04")),
         ("c2", "e1", 3, "o1", "DONE", ts("2026-07-10 11:00:00"), ts("2026-07-10 11:00:05"))),
@@ -163,7 +178,7 @@ class FactTableSpec extends AnyFunSuite with BeforeAndAfterAll {
       orderHistory(
         ("o1", 1L, "e1", 3, "DONE", ts("2026-07-10 10:00:00"), ts("2026-07-10 10:00:04")),
         ("o1", 3L, "e1", 3, "PROGRESS", ts("2026-07-10 11:00:00"), none)),
-      orderCalls(("c2", "o1", 3L)),
+      orderCalls(("c2", "o1", 3L, ts("2026-07-10 11:00:00"))),
       callStatus(("c2", "e1", 3, "o1", "PROGRESS", ts("2026-07-10 11:00:00"), none)),
       calls("c2" -> "alice"))
 
@@ -177,7 +192,7 @@ class FactTableSpec extends AnyFunSuite with BeforeAndAfterAll {
     val rows = build(
       mileage("e1" -> 0L),
       orderHistory(("o1", 1L, "e1", 3, "DONE", ts("2026-07-10 10:00:00"), ts("2026-07-10 10:00:04"))),
-      orderCalls(),
+      orderCalls(("c9", "o1", 3L, ts("2026-07-10 11:00:00"))),
       callStatus(("c9", "e1", 3, "o1", "PROGRESS", ts("2026-07-10 11:00:00"), none)),
       calls("c9" -> "alice"))
 

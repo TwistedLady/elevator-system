@@ -161,5 +161,6 @@ data:
     CREATE TABLE IF NOT EXISTS order_history_call (
       call_id        VARCHAR(255) PRIMARY KEY,
       order_id       VARCHAR(255) NOT NULL,
-      created_seq_nr BIGINT       NOT NULL
+      created_seq_nr BIGINT       NOT NULL,
+      attached_at    TIMESTAMPTZ  NOT NULL
     );

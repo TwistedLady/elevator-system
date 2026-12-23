@@ -20,12 +20,12 @@ class OrderStatusProjectionTests extends AnyFunSuite:
     assert(all.size == 3)
     assert(into("order_status", all) == Vector("o1", "e1", 3, at))
     assert(into("order_history", all) == Vector("o1", 7L, "e1", 3, at))
-    assert(into("order_history_call", all) == Vector("o1", 7L, Set("c1", "c2")))
+    assert(into("order_history_call", all) == Vector("o1", 7L, Set("c1", "c2"), at))
 
-  test("OrderExtended only attaches its calls"):
+  test("OrderExtended only attaches its calls, from its own time on"):
     val all = writes(OrderExtended("o1", Set("c3")), "e1", 8L, at)
     assert(all.size == 1)
-    assert(into("order_history_call", all) == Vector("o1", 8L, Set("c3")))
+    assert(into("order_history_call", all) == Vector("o1", 8L, Set("c3"), at))
 
   test("OrderDone closes the current status and the incarnation at the event's time"):
     val all = writes(OrderDone("o1"), "e1", 9L, at)
