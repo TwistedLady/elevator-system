@@ -4,7 +4,7 @@ import org.apache.pekko.actor.typed.{ActorRef, Behavior}
 import org.apache.pekko.actor.typed.scaladsl.Behaviors
 import org.apache.pekko.cluster.sharding.typed.scaladsl.{EntityRef, EntityTypeKey}
 import org.apache.pekko.persistence.typed.{PersistenceId, RecoveryCompleted}
-import org.apache.pekko.persistence.typed.scaladsl.{Effect, EventSourcedBehavior, RetentionCriteria}
+import org.apache.pekko.persistence.typed.scaladsl.{Effect, EffectBuilder, EventSourcedBehavior, RetentionCriteria}
 import org.apache.pekko.util.Timeout
 import pl.feelcodes.elevator.common.core.domain.*
 import pl.feelcodes.elevator.common.dto.ElevatorStateDto
@@ -45,9 +45,20 @@ object Controller:
           case Failure(_)                                => MoveRetry
         }
 
-      def release(): Effect[Event, State] =
+      def doorOpen: Boolean = timers.isTimerActive("door-deadline")
+
+      def awaitsMove(s: State, from: Option[ElevatorState]): Boolean =
+        s.waiting && !doorOpen && from.forall(_ == s.elevatorState)
+
+      def awaitsDecision(s: State): Boolean =
+        s.waiting && !doorOpen && !timers.isTimerActive("move-deadline")
+
+      def release(): EffectBuilder[Event, State] =
         timers.cancel("door-deadline")
         Effect.persist(WaitingSet(false)).thenRun((s: State) => context.self ! ChooseNext(s.orders))
+
+      def closeDoor(s: State): Unit =
+        doormanProvider(s.elevatorName) ! Doorman.BoardTimeout(s.elevatorName, s.elevatorState.floor)
 
       def publishState(s: State, suspended: Boolean): Unit =
         publish(ElevatorStateDto(s.elevatorName,
@@ -70,7 +81,10 @@ object Controller:
               Effect.persist(ControllerLogic.addUniqueOrders(state, orders))
                 .thenRun(s => context.self ! ChooseNext(s.orders))
 
-            case MarkExecuted(newState) =>
+            case MarkExecuted(_, from) if !awaitsMove(state, from) =>
+              Effect.none
+
+            case MarkExecuted(newState, _) =>
               timers.cancel("move-deadline")
               val served = state.orders.filter(_.floor == newState.floor)
               Effect.persist(ControllerLogic.arrival(newState, served.nonEmpty)).thenRun { s =>
@@ -84,11 +98,11 @@ object Controller:
                 else context.self ! ChooseNext(s.orders)
               }
 
-            case DoorClosed(_) =>
-              if timers.isTimerActive("door-deadline") then release() else Effect.none
+            case DoorClosed(floor) =>
+              if doorOpen && floor == state.elevatorState.floor then release() else Effect.none
 
             case DoorDeadline =>
-              release()
+              release().thenRun(closeDoor)
 
             case ChooseNext(orders) =>
               if ControllerLogic.shouldAct(state, orders) then
@@ -96,7 +110,10 @@ object Controller:
               else Effect.none
 
             case RevealSuspended =>
-              Effect.none.thenRun(s => if s.waiting then publishHeld(s))
+              Effect.none.thenRun(s => if awaitsDecision(s) then publishHeld(s))
+
+            case MoveDecision(_) | MoveRetry if !awaitsDecision(state) =>
+              Effect.none
 
             case MoveDecision(allowed) =>
               timers.cancel("suspend-reveal")
@@ -107,7 +124,7 @@ object Controller:
                       timers.startSingleTimer("move-deadline", MoveDeadline, moveDeadline)
                       operatorProvider(s.elevatorName) ! Operator.Move(s.elevatorName, s.elevatorState, command)
                     }
-                  case None => Effect.persist(WaitingSet(false))
+                  case None => Effect.persist(WaitingSet(false)).thenRun(s => publishState(s, suspended = false))
               else Effect.persist(WaitingSet(false)).thenRun(s => publishState(s, suspended = false))
 
             case MoveDeadline =>
@@ -119,10 +136,12 @@ object Controller:
         ,
         eventHandler = ControllerLogic.evolve
       ).receiveSignal {
-        case (state, RecoveryCompleted) if state.waiting =>
-          requestMove(state)
-        case (state, RecoveryCompleted) if state.orders.nonEmpty || state.elevatorState.motion == Motion.Moving =>
-          context.self ! ChooseNext(state.orders)
+        case (state, RecoveryCompleted) =>
+          publishState(state, suspended = false)
+          if state.waiting then
+            closeDoor(state)
+            requestMove(state)
+          else context.self ! ChooseNext(state.orders)
       }.withTagger {
         case _: ElevatorStateUpdated => Set("controller-state")
         case _                       => Set.empty

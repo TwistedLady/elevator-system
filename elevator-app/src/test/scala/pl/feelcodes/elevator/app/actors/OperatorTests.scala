@@ -12,10 +12,11 @@ final class OperatorTests extends AnyFunSuite:
   private val fast: Operator.BuildElevator = (name, state) => Elevator.fast(name)(state)
 
   private def moveYields(state: ElevatorState, command: Command): ElevatorState =
-    var published: ElevatorState = null
-    val kit = BehaviorTestKit(Operator((_, s) => published = s, fast))
+    var published: (ElevatorState, ElevatorState) = null
+    val kit = BehaviorTestKit(Operator((_, from, moved) => published = (from, moved), fast))
     kit.run(Operator.Move("lift-a", state, command))
-    published
+    assert(published._1 == state)
+    published._2
 
   test("Move | Go(Up) from floor 0 -> floor 1, Up, Moving"):
     assert(moveYields(ElevatorState(Up, Stopped, Floor(0)), Go(Up)) == ElevatorState(Up, Moving, Floor(1)))

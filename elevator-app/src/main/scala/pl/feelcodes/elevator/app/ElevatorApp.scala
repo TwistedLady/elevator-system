@@ -71,7 +71,7 @@ object ElevatorApp extends App {
 
         sharding.init(Entity(Operator.TypeKey) { _ =>
           val publishMove: Operator.PublishMove =
-            (name, state) => controllerProvider(name) ! Controller.MarkExecuted(state)
+            (name, from, moved) => controllerProvider(name) ! Controller.MarkExecuted(moved, Some(from))
           Operator(publishMove, buildElevator)
         }.withEntityProps(DispatcherSelector.fromConfig("elevator-blocking-dispatcher")))
         sharding.init(Entity(Doorman.TypeKey) { _ =>

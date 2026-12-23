@@ -89,7 +89,8 @@ final class ControllerRecoveryTests
 
     "reveal suspended only when genuinely held on the gate, not on a normal move request" in {
       val published = new java.util.concurrent.ConcurrentLinkedQueue[ElevatorStateDto]()
-      val (esTestKit, _, _, _) = newTestKit(publish = published.add)
+      val gate = createTestProbe[SuspendManager.Command]()
+      val (esTestKit, _, _, _) = newTestKit(gate.ref, published.add)
       val order = orderAt("o-s", 3)
 
       esTestKit.runCommand(Controller.Process(Set(order)))
@@ -165,6 +166,7 @@ final class ControllerRecoveryTests
       esTestKit.getState().waiting shouldBe true
 
       esTestKit.restart()
+      doormanProbe.expectMessage(Doorman.BoardTimeout("lift-a", Floor(0)))
       eventually(esTestKit.getState().waiting shouldBe false)
 
       esTestKit.runCommand(Controller.Process(Set(orderAt("o-7", 4))))
@@ -180,6 +182,7 @@ final class ControllerRecoveryTests
       doormanProbe.expectMessageType[Doorman.Serve]
 
       operatorProbe.expectMessageType[Operator.Move].command shouldBe Command.Go(Direction.Up)
+      doormanProbe.expectMessage(Doorman.BoardTimeout("lift-a", Floor(3)))
     }
 
     "ignore a DoorClosed that belongs to no open door" in {
@@ -190,6 +193,95 @@ final class ControllerRecoveryTests
 
       esTestKit.runCommand(Controller.DoorClosed(Floor(2))).events shouldBe empty
       esTestKit.getState().waiting shouldBe true
+    }
+
+    "ignore a late DoorClosed from another floor" in {
+      val (esTestKit, operatorProbe, _, doormanProbe) = newTestKit()
+
+      esTestKit.runCommand(Controller.Process(Set(orderAt("o-14", 3), orderAt("o-15", 7))))
+      operatorProbe.expectMessageType[Operator.Move]
+      esTestKit.runCommand(Controller.MarkExecuted(ElevatorState(Direction.Up, Motion.Moving, Floor(3))))
+      doormanProbe.expectMessageType[Doorman.Serve]
+
+      esTestKit.runCommand(Controller.DoorClosed(Floor(2))).events shouldBe empty
+      esTestKit.runCommand(Controller.DoorClosed(Floor(3))).events should contain(Controller.WaitingSet(false))
+    }
+
+    "apply the answer to a move once, also when the move was sent twice" in {
+      val (esTestKit, operatorProbe, _, _) = newTestKit()
+
+      esTestKit.runCommand(Controller.Process(Set(orderAt("o-16", 5))))
+      val first = operatorProbe.expectMessageType[Operator.Move]
+      val answer = Controller.MarkExecuted(ElevatorState(Direction.Up, Motion.Moving, Floor(1)), Some(first.state))
+
+      esTestKit.runCommand(answer)
+      operatorProbe.expectMessageType[Operator.Move].state shouldBe answer.state
+
+      esTestKit.runCommand(answer).events shouldBe empty
+      operatorProbe.expectNoMessage(300.millis)
+    }
+
+    "keep one move loop when an answer from before the crash arrives after recovery" in {
+      val gate = createTestProbe[SuspendManager.Command]()
+      val (esTestKit, operatorProbe, _, _) = newTestKit(gate.ref)
+      def allow(ask: SuspendManager.MayMove): Unit = ask.replyTo ! SuspendManager.Decision(true)
+
+      esTestKit.runCommand(Controller.Process(Set(orderAt("o-17", 5))))
+      allow(gate.expectMessageType[SuspendManager.MayMove])
+      val sent = operatorProbe.expectMessageType[Operator.Move]
+
+      esTestKit.restart()
+      val afterRecovery = gate.expectMessageType[SuspendManager.MayMove]
+      val moved = ElevatorState(Direction.Up, Motion.Moving, Floor(1))
+      esTestKit.runCommand(Controller.MarkExecuted(moved, Some(sent.state)))
+      gate.expectMessage(SuspendManager.Arrived("lift-a", Floor(1)))
+      val afterAnswer = gate.expectMessageType[SuspendManager.MayMove]
+
+      allow(afterRecovery)
+      allow(afterAnswer)
+      operatorProbe.expectMessageType[Operator.Move].state shouldBe moved
+      operatorProbe.expectNoMessage(300.millis)
+    }
+
+    "not move while the door is open" in {
+      val gate = createTestProbe[SuspendManager.Command]()
+      val (esTestKit, operatorProbe, _, doormanProbe) = newTestKit(gate.ref)
+
+      esTestKit.runCommand(Controller.Process(Set(orderAt("o-18", 1), orderAt("o-19", 7))))
+      val ask = gate.expectMessageType[SuspendManager.MayMove]
+      esTestKit.runCommand(Controller.MarkExecuted(ElevatorState(Direction.Up, Motion.Moving, Floor(1))))
+      doormanProbe.expectMessageType[Doorman.Serve]
+
+      ask.replyTo ! SuspendManager.Decision(true)
+      esTestKit.runCommand(Controller.MarkExecuted(ElevatorState(Direction.Up, Motion.Moving, Floor(2)))).events shouldBe empty
+      operatorProbe.expectNoMessage(300.millis)
+    }
+
+    "publish the recovered state, so the live view does not keep an old one" in {
+      val published = new java.util.concurrent.ConcurrentLinkedQueue[ElevatorStateDto]()
+      val (esTestKit, _, _, _) = newTestKit(publish = published.add)
+
+      esTestKit.runCommand(Controller.Process(Set(orderAt("o-20", 3))))
+      esTestKit.runCommand(Controller.MarkExecuted(ElevatorState(Direction.Up, Motion.Stopped, Floor(3))))
+      published.clear()
+
+      esTestKit.restart()
+      eventually(published.asScala.headOption shouldBe Some(ElevatorStateDto("lift-a", "Up", "Stopped", 3)))
+    }
+
+    "take the suspended sign down when the gate opens and there is nothing to do" in {
+      val published = new java.util.concurrent.ConcurrentLinkedQueue[ElevatorStateDto]()
+      val gate = createTestProbe[SuspendManager.Command]()
+      val (esTestKit, _, _, _) = newTestKit(gate.ref, published.add)
+
+      esTestKit.runCommand(Controller.Process(Set(orderAt("o-21", 0))))
+      gate.expectMessageType[SuspendManager.MayMove]
+      esTestKit.runCommand(Controller.MarkExecuted(ElevatorState(Direction.Up, Motion.Stopped, Floor(0))))
+      esTestKit.restart()
+      eventually(published.asScala.lastOption.map(_.suspended) shouldBe Some(true))
+
+      esTestKit.runCommand(Controller.MoveDecision(true)).events should contain(Controller.WaitingSet(false))
+      published.asScala.last.suspended shouldBe false
     }
 
     "send the move again when the Operator never answers" in {
@@ -213,7 +305,7 @@ final class ControllerRecoveryTests
     }
 
     "release the waiting flag on MoveRetry so a failed ask does not strand the car" in {
-      val (esTestKit, _, _, _) = newTestKit()
+      val (esTestKit, _, _, _) = newTestKit(createTestProbe[SuspendManager.Command]().ref)
       val order = orderAt("o-4", 6)
 
       esTestKit.runCommand(Controller.Process(Set(order)))

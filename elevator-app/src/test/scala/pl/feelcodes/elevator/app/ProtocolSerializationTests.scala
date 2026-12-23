@@ -58,6 +58,8 @@ final class ProtocolSerializationTests extends AnyFunSuite, BeforeAndAfterAll:
   test("Controller.MarkExecuted round-trips (data only — no Elevator/Engine)"):
     val msg = Controller.MarkExecuted(state)
     assert(roundTrip(msg) == msg)
+    val answer = Controller.MarkExecuted(state, Some(ElevatorState(Direction.Up, Motion.Stopped, Floor(2))))
+    assert(roundTrip(answer) == answer)
 
   test("Controller.ChooseNext round-trips"):
     val msg = Controller.ChooseNext(Set(order))
@@ -106,6 +108,10 @@ final class ProtocolSerializationTests extends AnyFunSuite, BeforeAndAfterAll:
 
   test("Doorman.Boarded round-trips"):
     val msg = Doorman.Boarded("lift-a", Floor(4), "alice")
+    assert(roundTrip(msg) == msg)
+
+  test("Doorman.BoardTimeout round-trips (the Controller sends it after a crash)"):
+    val msg = Doorman.BoardTimeout("lift-a", Floor(4))
     assert(roundTrip(msg) == msg)
 
   test("Controller.DoorClosed round-trips"):

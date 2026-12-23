@@ -53,6 +53,13 @@ final class DoormanTests extends ScalaTestWithActorTestKit(ManualTime.config) wi
       probe.expectMessage(("lift-a", 3, DoorState.Closed))
     }
 
+    "report Closed when the Controller gives up on a door this Doorman never opened" in {
+      val (doorman, probe) = spawnDoorman()
+
+      doorman ! Doorman.BoardTimeout("lift-a", Floor(3))
+      probe.expectMessage(("lift-a", 3, DoorState.Closed))
+    }
+
     "ignore a boarding that arrives with no door open" in {
       val (doorman, probe) = spawnDoorman()
 
