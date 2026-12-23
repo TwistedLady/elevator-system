@@ -84,7 +84,7 @@ the **Operator** is a stateless worker. Each move flows Coordinator → Manager 
 
 | Actor | Owns | Key messages |
 |---|---|---|
-| **Coordinator** | call status (`Map[CallId, Floor]`) | `Accept`→`CallReceived` (PROGRESS); `AssignOrder`→`CallAssigned`; `MarkDone`→`CallDone` (DONE) |
+| **Coordinator** | call status (`Map[CallId, FloorNum]`) | `Accept`→`CallReceived` (PROGRESS); `AssignOrder`→`CallAssigned`; `MarkDone`→`CallDone` (DONE) |
 | **Manager** | call ↔ order (`Map[OrderId, Order]`) | `Combine`→`OrderCreated/Extended` (PROGRESS); `MarkDone`→`OrderDone` (DONE), frees passengers |
 | **Controller** | movement (`waiting · state · Set[Order]`) | `Process`→`OrderAccepted`; `ChooseNext`→`WaitingSet(true)`; `MarkExecuted`→`ElevatorStateUpdated` (+ publish) |
 | **Operator** | — (stateless) | `Move` → no event → `Controller.MarkExecuted` |
@@ -124,14 +124,14 @@ move started from, so it counts once. Actors speak only domain types; `CallConsu
 
 **Crash recovery.** State comes back from the journal; a message in flight does not. The **Controller** guards its
 own loop: `remember-entities` wakes it after a node dies, it asks for the move again, and move (15s) and door
-(`door-dwell` + 5s) have deadlines. **Known gap:** the other tells (`Route`, `Combine`, `Process`, `AssignOrder`,
-`MarkDone`, `Free`) are at-most-once and nobody repeats them — one lost in a crash leaves its call in PROGRESS or
-its passenger busy. **Two nodes are not enough:** the split-brain resolver keeps only a majority, or on a tie the side
-with the lowest address. When that node dies the other one stops too, and Kubernetes restarts both. Three replicas
-keep running. **Ingress** — `CallConsumer` **checks** `processed_calls` up front, **asks** the Coordinator and
-marks a lift's ids only once it has persisted them (offsets commit after). A failed stream restarts with backoff; a
-record it cannot read or store is logged and skipped. Don't confuse the three groupings: ingress dedup (by call
-**id**), same-floor grouping (by **floor**), passenger tally (by **person**).
+(`door-dwell` + 5s) have deadlines. **Known gap:** `Route`, `Combine`, `Process`, `MarkDone` and `Free` are
+at-most-once and nobody repeats them — one lost in a crash leaves its call in PROGRESS or its passenger busy. **Two
+nodes are not enough:** the split-brain resolver keeps only a majority, or on a tie the side with the lowest address.
+When that node dies the other one stops too, and Kubernetes restarts both. Three replicas keep running. **Ingress** —
+`CallConsumer` **checks** `processed_calls` up front, **asks** the Coordinator and marks a lift's ids only once it has
+persisted them (offsets commit after). A failed stream restarts with backoff; a record it cannot read or store is
+logged and skipped. Don't confuse the three groupings: ingress dedup (by call **id**), same-floor grouping (by
+**floor**), passenger tally (by **person**).
 
 ### Read model (CQRS)
 
