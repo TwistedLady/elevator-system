@@ -1,6 +1,6 @@
 name: Release & Deploy
 
-# A version tag (v*.*.*) is the ONLY trigger that publishes images + deploys; main just runs ci.yml.
+# Only a version tag (v*.*.*) or a manual run publishes images + deploys; main just runs ci.yml.
 # The cluster (kind/Calico/secrets) is provisioned separately by `terraform apply`.
 on:
   push:
