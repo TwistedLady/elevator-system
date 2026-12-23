@@ -18,7 +18,7 @@ import pl.feelcodes.elevator.common.serializable.Json
 import scala.concurrent.duration.*
 import scala.concurrent.{ExecutionContext, Future}
 import scala.jdk.DurationConverters.*
-import scala.util.Try
+import scala.util.{Success, Try}
 
 /** Reads calls from Kafka in batches, dedups by call id, and hands each elevator its calls.
   * Drains in-flight calls on shutdown; uncommitted ones redeliver (at-least-once + dedup). */
@@ -86,8 +86,12 @@ object CallConsumer {
     for
       seen  <- alreadyProcessed(calls.map(_._2.id).toSet)
       fresh  = calls.filterNot((_, call) => seen(call.id)).distinctBy(_._2.id)
-      _     <- Future.traverse(fresh.groupMap(_._1)(_._2).toList)((elevatorName, batch) => accept(elevatorName, batch.toList))
-      _     <- markProcessed(fresh.map(_._2.id).toSet)
+      lifts <- Future.traverse(fresh.groupMap(_._1)(_._2).toList) { (elevatorName, batch) =>
+                 accept(elevatorName, batch.toList)
+                   .flatMap(_ => markProcessed(batch.map(_.id).toSet))
+                   .transform(Success(_))
+               }
+      _     <- Future.fromTry(lifts.find(_.isFailure).getOrElse(Success(())))
     yield ()
 
   private def readConsumerConf(root: Config): ConsumerConf = {

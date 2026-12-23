@@ -53,6 +53,21 @@ final class CallConsumerTests extends AsyncFunSuite:
       (_, _) => Future.failed(IllegalStateException("ask timed out")),
       ids => { marked.addAll(ids.asJava); Future.unit })).map(_ => assert(marked.isEmpty))
 
+  test("ingest | an unreachable lift does not make the other lifts run their calls again"):
+    val marked = ConcurrentLinkedQueue[String]()
+    val slow = Promise[Unit]()
+    val result = CallConsumer.ingest(
+      Seq("e1" -> call("c1"), "e2" -> call("c2"), "e3" -> call("c3")),
+      _ => Future.successful(Set.empty),
+      (name, _) => name match
+        case "e1" => Future.unit
+        case "e2" => Future.failed(IllegalStateException("ask timed out"))
+        case _    => slow.future,
+      ids => { marked.addAll(ids.asJava); Future.unit })
+    assert(!result.isCompleted)
+    slow.success(())
+    recoverToSucceededIf[IllegalStateException](result).map(_ => assert(marked.asScala.toSet == Set("c1", "c3")))
+
   test("ingest | known and repeated ids are dropped and the rest grouped per elevator"):
     val sent = ConcurrentLinkedQueue[(String, List[Call])]()
     CallConsumer.ingest(
